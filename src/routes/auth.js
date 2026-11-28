@@ -4,6 +4,7 @@ const { body } = require('express-validator');
 const { pool } = require('../config/db');
 const { requireAuth } = require('../middleware/auth');
 const { handleValidation } = require('../utils/validate');
+const { isUniqueViolation } = require('../utils/codes');
 
 const router = express.Router();
 
@@ -58,6 +59,7 @@ router.post(
         });
       });
     } catch (err) {
+      if (isUniqueViolation(err)) return res.status(409).json({ error: 'Email or roll number already registered' });
       return next(err);
     }
   }

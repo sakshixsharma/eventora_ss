@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>User manager — EVENTORA</title>
+  <link rel="stylesheet" href="/assets/css/style.css">
+</head>
+<body>
+  <header class="site-header">
+    <div class="nav-wrap">
+      <nav id="site-nav" aria-label="Main navigation"></nav>
+      <span id="nav-user" class="nav-user"></span>
+    </div>
+  </header>
+  <main>
+    <div class="dashboard-layout">
+      <aside class="sidebar card" aria-label="Admin sections">
+        <a href="/admin/dashboard.html">Overview</a>
+        <a href="/admin/events.html">Event manager</a>
+        <a href="/admin/users.html">User manager</a>
+        <a href="/admin/reports.html">Reports</a>
+      </aside>
+      <div>
+        <h1 class="section-title">User manager</h1>
+        <div id="users-alert" aria-live="polite"></div>
+        <section class="card">
+          <h2 class="section-title">Add a user</h2>
+          <form id="user-form" class="form-grid" novalidate>
+            <div class="form-row">
+              <div>
+                <label for="name">Full name</label>
+                <input id="name" name="name" type="text" required>
+              </div>
+              <div>
+                <label for="email">Email</label>
+                <input id="email" name="email" type="email" required>
+              </div>
+            </div>
+            <div class="form-row">
+              <div>
+                <label for="password">Temporary password (8+ characters)</label>
+                <input id="password" name="password" type="password" minlength="8" required>
+              </div>
+              <div>
+                <label for="role">Role</label>
+                <select id="role" name="role">
+                  <option value="organizer">Organizer</option>
+                  <option value="admin">Admin</option>
+                  <option value="student">Student</option>
+                </select>
+              </div>
+            </div>
+            <div>
+              <label for="department">Department</label>
+              <input id="department" name="department" type="text">
+            </div>
+            <button class="btn btn-primary" type="submit">Create user</button>
+          </form>
+        </section>
+        <section class="card section-spaced">
+          <h2 class="section-title">All users</h2>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr><th scope="col">Name</th><th scope="col">Email</th><th scope="col">Role</th><th scope="col">Active</th><th scope="col">Action</th></tr>
+              </thead>
+              <tbody id="user-rows"></tbody>
+            </table>
+          </div>
+        </section>
+      </div>
+    </div>
+  </main>
+  <footer>EVENTORA · College Event Management System</footer>
+  <script src="/assets/js/config.js"></script>
+  <script type="module" src="/assets/js/pages/users.js"></script>
+</body>
+</html>

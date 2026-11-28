@@ -1,0 +1,113 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Event manager — EVENTORA</title>
+  <link rel="stylesheet" href="/assets/css/style.css">
+</head>
+<body>
+  <header class="site-header">
+    <div class="nav-wrap">
+      <nav id="site-nav" aria-label="Main navigation"></nav>
+      <span id="nav-user" class="nav-user"></span>
+    </div>
+  </header>
+  <main>
+    <div class="dashboard-layout">
+      <aside class="sidebar card" aria-label="Admin sections">
+        <a href="/admin/dashboard.html">Overview</a>
+        <a href="/admin/events.html">Event manager</a>
+        <a href="/admin/users.html">User manager</a>
+        <a href="/admin/reports.html">Reports</a>
+        <a href="/organizer/checkin.html">Scanner</a>
+      </aside>
+      <div>
+        <h1 class="section-title">Event manager</h1>
+        <div id="event-form-alert" aria-live="polite"></div>
+        <div class="detail-grid">
+          <section class="card">
+            <h2 id="form-title" class="section-title">Create event</h2>
+            <form id="event-form" class="form-grid" novalidate>
+              <div>
+                <label for="title">Title</label>
+                <input id="title" name="title" type="text" maxlength="200" required>
+              </div>
+              <div>
+                <label for="description">Description</label>
+                <textarea id="description" name="description" maxlength="5000"></textarea>
+              </div>
+              <div class="form-row">
+                <div>
+                  <label for="venue">Venue</label>
+                  <input id="venue" name="venue" type="text" maxlength="200">
+                </div>
+                <div>
+                  <label for="category">Category</label>
+                  <select id="category" name="category">
+                    <option>Technical</option>
+                    <option>Cultural</option>
+                    <option>Sports</option>
+                    <option>Workshops</option>
+                    <option>Seminars</option>
+                    <option>Competitions</option>
+                  </select>
+                </div>
+              </div>
+              <div class="form-row">
+                <div>
+                  <label for="starts_at">Starts at</label>
+                  <input id="starts_at" name="starts_at" type="datetime-local" required>
+                </div>
+                <div>
+                  <label for="ends_at">Ends at</label>
+                  <input id="ends_at" name="ends_at" type="datetime-local" required>
+                </div>
+              </div>
+              <div class="form-row">
+                <div>
+                  <label for="registration_deadline">Registration deadline</label>
+                  <input id="registration_deadline" name="registration_deadline" type="datetime-local" required>
+                </div>
+                <div>
+                  <label for="capacity">Capacity</label>
+                  <input id="capacity" name="capacity" type="number" min="0" value="50" required>
+                </div>
+              </div>
+              <div class="form-row">
+                <div>
+                  <label for="status">Status</label>
+                  <select id="status" name="status">
+                    <option value="draft">Draft</option>
+                    <option value="published">Published</option>
+                    <option value="cancelled">Cancelled</option>
+                  </select>
+                </div>
+                <div>
+                  <label for="organizer_id">Organizer</label>
+                  <select id="organizer_id" name="organizer_id"></select>
+                </div>
+              </div>
+              <div>
+                <label for="image">Poster (JPG/PNG/WebP, max 2 MB)</label>
+                <input id="image" name="image" type="file" accept="image/jpeg,image/png,image/webp">
+              </div>
+              <div class="btn-row">
+                <button class="btn btn-primary" type="submit">Save event</button>
+                <button id="reset-form" class="btn btn-ghost" type="button">Clear form</button>
+              </div>
+            </form>
+          </section>
+          <section class="card">
+            <h2 class="section-title">All events</h2>
+            <div id="event-list"></div>
+          </section>
+        </div>
+      </div>
+    </div>
+  </main>
+  <footer>EVENTORA · College Event Management System</footer>
+  <script src="/assets/js/config.js"></script>
+  <script type="module" src="/assets/js/pages/event-form.js"></script>
+</body>
+</html>

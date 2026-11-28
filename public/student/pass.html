@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Digital pass — EVENTORA</title>
+  <link rel="stylesheet" href="/assets/css/style.css">
+</head>
+<body>
+  <header class="site-header no-print">
+    <div class="nav-wrap">
+      <nav id="site-nav" aria-label="Main navigation"></nav>
+      <span id="nav-user" class="nav-user"></span>
+    </div>
+  </header>
+  <main>
+    <div id="pass-alert" aria-live="polite"></div>
+    <div class="no-print btn-row" aria-label="Pass actions">
+      <a class="btn btn-ghost" href="/student/registrations.html">Back to registrations</a>
+      <button id="download-pass" class="btn btn-primary" type="button">Download PNG</button>
+      <button id="print-pass" class="btn btn-ghost" type="button">Print</button>
+    </div>
+    <section id="pass-card" class="pass-card" aria-label="Digital event pass"></section>
+  </main>
+  <footer class="no-print">EVENTORA · College Event Management System</footer>
+  <script src="/assets/js/config.js"></script>
+  <script type="module" src="/assets/js/pages/pass.js"></script>
+</body>
+</html>

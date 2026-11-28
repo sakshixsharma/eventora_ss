@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>EVENTORA — Every Event. One Platform.</title>
+  <meta name="description" content="Discover and register for college events.">
+  <link rel="stylesheet" href="/assets/css/style.css">
+</head>
+<body>
+  <header class="site-header">
+    <div class="nav-wrap">
+      <nav id="site-nav" aria-label="Main navigation"></nav>
+      <span id="nav-user" class="nav-user"></span>
+    </div>
+  </header>
+
+  <main>
+    <section class="hero">
+      <h1>Every Event. One Platform.</h1>
+      <p>Discover workshops, contests, cultural nights and more. Register in seconds, keep your digital pass, and check in with a QR code.</p>
+      <div class="btn-row">
+        <a class="btn btn-light" href="#events">Browse events</a>
+        <a class="btn btn-hero-ghost" href="/register.html">Create account</a>
+      </div>
+    </section>
+
+    <section id="events" aria-labelledby="events-title">
+      <h2 id="events-title" class="section-title">Upcoming events</h2>
+      <p class="section-subtitle">Search by name, filter by category or date.</p>
+      <form id="event-filters" class="filters card">
+        <div>
+          <label for="search">Search</label>
+          <input id="search" name="search" type="search" placeholder="Event name or description" autocomplete="off">
+        </div>
+        <div>
+          <label for="category">Category</label>
+          <select id="category" name="category">
+            <option value="">All categories</option>
+            <option>Technical</option>
+            <option>Cultural</option>
+            <option>Sports</option>
+            <option>Workshops</option>
+            <option>Seminars</option>
+            <option>Competitions</option>
+          </select>
+        </div>
+        <div>
+          <label for="date">Date</label>
+          <input id="date" name="date" type="date">
+        </div>
+        <button class="btn btn-primary" type="submit">Apply</button>
+      </form>
+      <div id="event-alert" aria-live="polite"></div>
+      <div id="event-list" class="grid grid-3"></div>
+    </section>
+  </main>
+
+  <footer>EVENTORA · College Event Management System</footer>
+  <script src="/assets/js/config.js"></script>
+  <script type="module" src="/assets/js/pages/index.js"></script>
+</body>
+</html>

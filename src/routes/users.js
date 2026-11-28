@@ -7,9 +7,44 @@ const { handleValidation } = require('../utils/validate');
 
 const router = express.Router();
 
+function uniqueError(err) {
+  return err && (err.code === '23505' || err.code === '23P01');
+}
+
 function safeUser(u) {
   return { id: u.id, name: u.name, email: u.email, role: u.role, department: u.department, roll_number: u.roll_number, phone: u.phone, is_active: u.is_active, created_at: u.created_at };
 }
+
+router.post(
+  '/',
+  requireAuth,
+  requireRole('admin'),
+  [
+    body('name').trim().notEmpty().isLength({ max: 120 }),
+    body('email').isEmail().normalizeEmail().withMessage('Valid email required'),
+    body('password').isLength({ min: 8 }).withMessage('Password must be at least 8 characters'),
+    body('role').isIn(['student', 'organizer', 'admin']),
+    body('department').optional({ values: 'falsy' }).trim().isLength({ max: 120 }),
+    body('roll_number').optional({ values: 'falsy' }).trim().isLength({ max: 50 }),
+    body('phone').optional({ values: 'falsy' }).trim().isLength({ max: 30 }),
+  ],
+  handleValidation,
+  async (req, res, next) => {
+    try {
+      const { name, email, password, role, department, roll_number, phone } = req.body;
+      const passwordHash = await bcrypt.hash(password, 12);
+      const result = await pool.query(
+        `INSERT INTO users (name,email,password_hash,role,department,roll_number,phone)
+         VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING *`,
+        [name, email, passwordHash, role, department || null, roll_number || null, phone || null]
+      );
+      res.status(201).json({ user: safeUser(result.rows[0]) });
+    } catch (err) {
+      if (uniqueError(err)) return res.status(409).json({ error: 'Email or roll number already registered' });
+      return next(err);
+    }
+  }
+);
 
 router.get('/', requireAuth, requireRole('admin'), async (_req, res, next) => {
   try {
@@ -49,7 +84,10 @@ router.put(
       const user = safeUser(upd.rows[0]);
       req.session.user.name = user.name;
       res.json({ user });
-    } catch (err) { next(err); }
+    } catch (err) {
+      if (uniqueError(err)) return res.status(409).json({ error: 'Email or roll number already registered' });
+      return next(err);
+    }
   }
 );
 

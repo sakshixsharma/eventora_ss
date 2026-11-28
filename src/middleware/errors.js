@@ -9,8 +9,8 @@ function errorHandler(err, req, res, _next) {
   const isProd = process.env.NODE_ENV === 'production';
   if (!isProd) {
     console.error(err);
-  } else if (err && err.status >= 500) {
-    console.error('Server error:', err.message);
+  } else {
+    console.error('Request error:', err.message);
   }
 
   const status = err.status || err.statusCode || 500;

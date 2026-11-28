@@ -2,12 +2,27 @@
 .env
 .env.*
 !.env.example
-cookies*.txt
-login.json
+dist/
+build/
+coverage/
+logs/
 *.log
 .DS_Store
+cookies*.txt
+login.json
 
-# uploads - keep directory marker
+# Uploaded user content: keep only the directory marker.
 public/uploads/*
 !public/uploads/.gitkeep
+
+# Local database files, keys and temporary files.
+*.sqlite
+*.sqlite3
+*.db
+*.pem
+*.key
+*.p12
+*.pfx
+.tmp/
+tmp/
 eventora-repo/

@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Attendees — EVENTORA</title>
+  <link rel="stylesheet" href="/assets/css/style.css">
+</head>
+<body>
+  <header class="site-header">
+    <div class="nav-wrap">
+      <nav id="site-nav" aria-label="Main navigation"></nav>
+      <span id="nav-user" class="nav-user"></span>
+    </div>
+  </header>
+  <main>
+    <h1 class="section-title">Attendees</h1>
+    <div id="att-alert" aria-live="polite"></div>
+    <div class="card">
+      <label for="event-select">Event</label>
+      <select id="event-select"></select>
+    </div>
+    <section class="card section-spaced">
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr><th scope="col">Student</th><th scope="col">Roll</th><th scope="col">Code</th><th scope="col">Status</th><th scope="col">Check-in</th><th scope="col">Action</th></tr>
+          </thead>
+          <tbody id="attendee-rows"></tbody>
+        </table>
+      </div>
+    </section>
+  </main>
+  <footer>EVENTORA · College Event Management System</footer>
+  <script src="/assets/js/config.js"></script>
+  <script type="module" src="/assets/js/pages/attendees.js"></script>
+</body>
+</html>

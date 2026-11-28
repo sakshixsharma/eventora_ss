@@ -8,8 +8,12 @@
   "scripts": {
     "start": "node server.js",
     "dev": "node --watch server.js",
+    "build": "node scripts/build-frontend.js",
     "db:init": "node db/init.js",
     "db:seed": "node db/seed.js",
+    "db:check": "node scripts/db-check.js",
+    "test": "node tests/e2e-smoke.js",
+    "test:e2e": "node tests/e2e-smoke.js",
     "test:race": "node tests/race-last-seat.js"
   },
   "engines": {
@@ -28,6 +32,10 @@
     "helmet": "^8.0.0",
     "morgan": "^1.10.0",
     "multer": "^2.5.0",
-    "pg": "^8.13.1"
+    "pg": "^8.13.1",
+    "qrcode": "^1.5.4"
+  },
+  "devDependencies": {
+    "pg-mem": "^3.0.14"
   }
 }

@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Event report — EVENTORA</title>
+  <link rel="stylesheet" href="/assets/css/style.css">
+</head>
+<body>
+  <header class="site-header">
+    <div class="nav-wrap">
+      <nav id="site-nav" aria-label="Main navigation"></nav>
+      <span id="nav-user" class="nav-user"></span>
+    </div>
+  </header>
+  <main>
+    <h1 class="section-title">Event report</h1>
+    <div id="report-alert" aria-live="polite"></div>
+    <section class="card">
+      <label for="event-select">Event</label>
+      <select id="event-select"></select>
+    </section>
+    <div id="report-stats" class="grid grid-4 section-spaced"></div>
+    <section class="card section-spaced">
+      <h2 class="section-title">Attendees</h2>
+      <div id="report-attendees"></div>
+    </section>
+  </main>
+  <footer>EVENTORA · College Event Management System</footer>
+  <script src="/assets/js/config.js"></script>
+  <script type="module" src="/assets/js/pages/report.js"></script>
+</body>
+</html>

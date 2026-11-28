@@ -4,6 +4,16 @@ const { requireAuth } = require('../middleware/auth');
 
 const router = express.Router();
 
+router.get('/unread-count', requireAuth, async (req, res, next) => {
+  try {
+    const result = await pool.query(
+      `SELECT COUNT(*)::int AS count FROM notifications WHERE user_id=$1 AND is_read=false`,
+      [req.session.user.id]
+    );
+    res.json({ count: result.rows[0].count });
+  } catch (err) { next(err); }
+});
+
 router.get('/', requireAuth, async (req, res, next) => {
   try {
     const result = await pool.query(

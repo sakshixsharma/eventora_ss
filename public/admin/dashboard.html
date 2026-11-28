@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Admin dashboard — EVENTORA</title>
+  <link rel="stylesheet" href="/assets/css/style.css">
+</head>
+<body>
+  <header class="site-header">
+    <div class="nav-wrap">
+      <nav id="site-nav" aria-label="Main navigation"></nav>
+      <span id="nav-user" class="nav-user"></span>
+    </div>
+  </header>
+  <main>
+    <div class="dashboard-layout">
+      <aside class="sidebar card" aria-label="Admin sections">
+        <a href="/admin/dashboard.html">Overview</a>
+        <a href="/admin/events.html">Event manager</a>
+        <a href="/admin/users.html">User manager</a>
+        <a href="/admin/reports.html">Reports</a>
+        <a href="/organizer/checkin.html">Scanner</a>
+      </aside>
+      <div>
+        <h1 class="section-title">Admin dashboard</h1>
+        <div id="admin-alert" aria-live="polite"></div>
+        <div id="admin-stats" class="grid grid-4"></div>
+        <section class="card section-spaced">
+          <h2 class="section-title">Registration trend</h2>
+          <div id="admin-trend"></div>
+        </section>
+        <section class="card section-spaced">
+          <h2 class="section-title">Events by registrations</h2>
+          <div id="admin-events"></div>
+        </section>
+      </div>
+    </div>
+  </main>
+  <footer>EVENTORA · College Event Management System</footer>
+  <script src="/assets/js/config.js"></script>
+  <script type="module" src="/assets/js/pages/admin.js"></script>
+</body>
+</html>

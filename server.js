@@ -10,20 +10,32 @@ const dotenv = require('dotenv');
 
 dotenv.config({ path: path.resolve(process.cwd(), '.env') });
 
-const isProd = process.env.NODE_ENV === 'production';
-const PORT = Number(process.env.PORT) || 5000;
-const SESSION_SECRET = process.env.SESSION_SECRET;
-const CLIENT_ORIGIN = process.env.CLIENT_ORIGIN || 'http://localhost:3000';
-
-if (isProd && !SESSION_SECRET) {
-  console.error('Missing required SESSION_SECRET in production.');
-  process.exit(1);
-}
-
-const { pool, verifyDatabaseConnection } = require('./src/config/db');
+const { isProd, cookieSecure, cookieSameSite } = require('./src/config/security');
+const { pool, databaseDiagnostic, verifyDatabaseConnection } = require('./src/config/db');
 const { requireAuth, requireRole } = require('./src/middleware/auth');
+const { cors } = require('./src/middleware/cors');
 const { doubleCsrfProtection, csrfTokenRoute } = require('./src/middleware/csrf');
 const { notFound, errorHandler } = require('./src/middleware/errors');
+
+const PORT = Number(process.env.PORT) || 5000;
+const SESSION_SECRET = process.env.SESSION_SECRET;
+
+function validateStartupConfig() {
+  const problems = [];
+  if (isProd && !SESSION_SECRET) problems.push('SESSION_SECRET is required in production');
+  if (isProd && !process.env.DATABASE_URL) problems.push('DATABASE_URL is required in production');
+  if (problems.length) {
+    console.error('Startup configuration error:');
+    for (const problem of problems) console.error(`  - ${problem}`);
+    console.error('Set the missing variables in the hosting dashboard; no values are printed here.');
+    process.exit(1);
+  }
+  if (!SESSION_SECRET) {
+    console.warn('SESSION_SECRET is not set; using a development-only secret. Do not use this in production.');
+  }
+}
+
+validateStartupConfig();
 
 const authRoutes = require('./src/routes/auth');
 const eventRoutes = require('./src/routes/events');
@@ -57,9 +69,18 @@ app.use(helmet({
 }));
 
 app.use(morgan(isProd ? 'combined' : 'dev'));
+app.use(cors);
 app.use(express.json({ limit: '100kb' }));
 app.use(express.urlencoded({ extended: false }));
 app.use(cookieParser());
+
+const sessionCookie = {
+  httpOnly: true,
+  sameSite: cookieSameSite(),
+  secure: cookieSecure(),
+  path: '/',
+  maxAge: 1000 * 60 * 60 * 8,
+};
 
 app.use(session({
   store: new PgSession({ pool, tableName: 'session', createTableIfMissing: false }),
@@ -68,12 +89,7 @@ app.use(session({
   resave: false,
   saveUninitialized: false,
   proxy: true,
-  cookie: {
-    httpOnly: true,
-    sameSite: 'lax',
-    secure: isProd,
-    maxAge: 1000 * 60 * 60 * 8,
-  },
+  cookie: sessionCookie,
 }));
 
 app.get('/api/csrf-token', csrfTokenRoute);
@@ -87,6 +103,15 @@ const loginLimiter = rateLimit({
 });
 app.use('/api/auth/login', loginLimiter);
 
+const apiLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 1000,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { error: 'Too many requests. Please try again later.' },
+});
+app.use('/api', apiLimiter);
+
 app.use('/api', (req, res, next) => {
   if (req.path === '/csrf-token') return next();
   if (['GET', 'HEAD', 'OPTIONS'].includes(req.method)) return next();
@@ -96,20 +121,20 @@ app.use('/api', (req, res, next) => {
 app.get('/health', async (_req, res) => {
   try {
     await pool.query('SELECT 1');
-    res.status(200).json({ status: 'ok' });
+    return res.status(200).json({ status: 'ok' });
   } catch (err) {
-    console.error('Health check database failure:', err.message);
-    res.status(503).json({ status: 'error', error: 'Database connection failed' });
+    console.error('Health check database failure:', err && err.message ? err.message : String(err));
+    return res.status(503).json({ status: 'error', error: 'Database connection failed' });
   }
 });
 
 app.get('/api/health', async (_req, res) => {
   try {
     await pool.query('SELECT 1');
-    res.json({ status: 'ok', ok: true, db: true, time: new Date().toISOString() });
+    return res.json({ status: 'ok', ok: true, db: true, time: new Date().toISOString() });
   } catch (err) {
-    console.error('Health check database failure:', err.message);
-    res.status(503).json({ status: 'error', ok: false, db: false, error: 'Database connection failed' });
+    console.error('Health check database failure:', err && err.message ? err.message : String(err));
+    return res.status(503).json({ status: 'error', ok: false, db: false, error: 'Database connection failed' });
   }
 });
 
@@ -121,13 +146,14 @@ app.use('/api/reports', reportRoutes);
 app.use('/api/users', userRoutes);
 app.use('/api/notifications', notificationRoutes);
 
-// Role-guarded page directories BEFORE general static.
+// Role-guarded page directories BEFORE general static serving.
 app.use('/admin', requireAuth, requireRole(['admin']), express.static(path.join(__dirname, 'public', 'admin'), { extensions: ['html'] }));
 app.use('/organizer', requireAuth, requireRole(['organizer', 'admin']), express.static(path.join(__dirname, 'public', 'organizer'), { extensions: ['html'] }));
 app.use('/student', requireAuth, requireRole(['student']), express.static(path.join(__dirname, 'public', 'student'), { extensions: ['html'] }));
 
 app.use('/uploads', express.static(path.join(__dirname, 'public', 'uploads'), {
-  index: false, dotfiles: 'deny',
+  index: false,
+  dotfiles: 'deny',
   setHeaders: (res) => {
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Content-Security-Policy', "default-src 'none'; img-src 'self' data:; style-src 'none'; script-src 'none'");
@@ -142,9 +168,11 @@ app.use(errorHandler);
 async function start() {
   try {
     await verifyDatabaseConnection();
+    console.log(`Database connection OK (${databaseDiagnostic()})`);
   } catch (err) {
-    console.error('Database connection failed during startup:', err.message);
-    process.exit(1);
+    console.error(`Database startup check failed: ${err.message}`);
+    if (isProd) process.exit(1);
+    console.warn('Continuing in development mode. Run `npm run db:init` and check DATABASE_URL.');
   }
 
   app.listen(PORT, '0.0.0.0', () => {
@@ -153,5 +181,3 @@ async function start() {
 }
 
 start();
-
-

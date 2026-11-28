@@ -14,6 +14,17 @@ async function canManageEvent(user, eventId) {
   return { ok: false, status: 403, error: 'Forbidden' };
 }
 
+async function presentCount(eventId) {
+  const r = await pool.query(`SELECT COUNT(*)::int AS count FROM attendance WHERE event_id=$1`, [eventId]);
+  return r.rows[0].count;
+}
+
+function inCheckInWindow(event, now = new Date()) {
+  const start = new Date(event.starts_at).getTime() - 2 * 60 * 60 * 1000;
+  const end = new Date(event.ends_at).getTime();
+  return now.getTime() >= start && now.getTime() <= end;
+}
+
 router.get('/event/:eventId', requireAuth, requireRole('admin', 'organizer'), async (req, res, next) => {
   try {
     const eventId = Number(req.params.eventId);
@@ -29,6 +40,114 @@ router.get('/event/:eventId', requireAuth, requireRole('admin', 'organizer'), as
   } catch (err) { next(err); }
 });
 
+// QR token verification and manual fallback share one server-side decision.
+router.post(
+  '/verify',
+  requireAuth,
+  requireRole('admin', 'organizer'),
+  [
+    body('event_id').isInt({ min: 1 }).toInt(),
+    body('token').optional({ values: 'falsy' }).trim().isLength({ max: 100 }),
+    body('reference').optional({ values: 'falsy' }).trim().isLength({ max: 100 }),
+    body('method').optional().isIn(['QR', 'Manual']),
+    body('override').optional().isBoolean().toBoolean(),
+    body('note').optional({ values: 'falsy' }).trim().isLength({ max: 255 }),
+  ],
+  handleValidation,
+  async (req, res, next) => {
+    try {
+      const { event_id: eventId, token, reference, method, override, note } = req.body;
+      const perm = await canManageEvent(req.session.user, eventId);
+      if (!perm.ok) return res.status(perm.status).json({ error: perm.error });
+
+      let found;
+      if (token) {
+        const r = await pool.query(
+          `SELECT r.*, u.name AS student, u.roll_number
+           FROM registrations r JOIN users u ON u.id = r.user_id
+           WHERE r.qr_token=$1`,
+          [token]
+        );
+        found = r.rows[0];
+      } else if (reference) {
+        const r = await pool.query(
+          `SELECT r.*, u.name AS student, u.roll_number
+           FROM registrations r JOIN users u ON u.id = r.user_id
+           WHERE r.event_id=$1 AND (r.registration_code=$2 OR u.roll_number=$2)
+           ORDER BY r.registered_at DESC LIMIT 1`,
+          [eventId, reference]
+        );
+        found = r.rows[0];
+      }
+      if (!found) return res.json({ status: 'invalid', message: 'Invalid pass' });
+
+      if (Number(found.event_id) !== Number(eventId)) {
+        return res.json({ status: 'rejected', message: 'This pass belongs to a different event' });
+      }
+      if (found.status === 'cancelled') {
+        return res.json({ status: 'rejected', message: 'This registration was cancelled' });
+      }
+      if (perm.event.status === 'cancelled') {
+        return res.json({ status: 'rejected', message: 'This event was cancelled' });
+      }
+
+      const prior = await pool.query(
+        `SELECT * FROM attendance WHERE event_id=$1 AND user_id=$2`,
+        [eventId, found.user_id]
+      );
+      if (prior.rowCount) {
+        return res.json({
+          status: 'duplicate',
+          message: 'Already checked in',
+          student: found.student,
+          roll: found.roll_number,
+          time: prior.rows[0].checked_in_at,
+          present_count: await presentCount(eventId),
+        });
+      }
+
+      const forced = Boolean(override) && req.session.user.role === 'admin';
+      if (!forced && !inCheckInWindow(perm.event)) {
+        return res.json({ status: 'rejected', message: 'Check-in window is closed' });
+      }
+
+      const methodValue = method || (token ? 'QR' : 'Manual');
+      const ins = await pool.query(
+        `INSERT INTO attendance (event_id,user_id,marked_by,method,note)
+         VALUES ($1,$2,$3,$4,$5)
+         ON CONFLICT (event_id,user_id) DO NOTHING RETURNING *`,
+        [eventId, found.user_id, req.session.user.id, methodValue, note || null]
+      );
+      if (!ins.rowCount) {
+        const existing = await pool.query(
+          `SELECT * FROM attendance WHERE event_id=$1 AND user_id=$2`, [eventId, found.user_id]
+        );
+        return res.json({
+          status: 'duplicate',
+          message: 'Already checked in',
+          student: found.student,
+          roll: found.roll_number,
+          time: existing.rows[0].checked_in_at,
+          present_count: await presentCount(eventId),
+        });
+      }
+      await pool.query(
+        `UPDATE registrations SET status='attended' WHERE event_id=$1 AND user_id=$2`,
+        [eventId, found.user_id]
+      );
+      return res.status(201).json({
+        status: 'success',
+        message: 'Checked in',
+        student: found.student,
+        roll: found.roll_number,
+        time: ins.rows[0].checked_in_at,
+        present_count: await presentCount(eventId),
+      });
+    } catch (err) { next(err); }
+  }
+);
+
+// Kept for compatibility with older clients that check in by user id.
 router.post(
   '/check-in',
   requireAuth,
@@ -45,7 +164,7 @@ router.post(
       const existing = await pool.query('SELECT * FROM attendance WHERE event_id=$1 AND user_id=$2', [event_id, user_id]);
       if (existing.rowCount) return res.status(409).json({ error: 'Already checked in', attendance: existing.rows[0] });
       const ins = await pool.query(
-        `INSERT INTO attendance (event_id, user_id, marked_by) VALUES ($1,$2,$3) RETURNING *`,
+        `INSERT INTO attendance (event_id, user_id, marked_by, method) VALUES ($1,$2,$3,'Manual') RETURNING *`,
         [event_id, user_id, req.session.user.id]
       );
       await pool.query(`UPDATE registrations SET status='attended' WHERE event_id=$1 AND user_id=$2`, [event_id, user_id]);

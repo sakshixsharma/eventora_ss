@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Organizer dashboard — EVENTORA</title>
+  <link rel="stylesheet" href="/assets/css/style.css">
+</head>
+<body>
+  <header class="site-header">
+    <div class="nav-wrap">
+      <nav id="site-nav" aria-label="Main navigation"></nav>
+      <span id="nav-user" class="nav-user"></span>
+    </div>
+  </header>
+  <main>
+    <h1 class="section-title">Organizer dashboard</h1>
+    <div id="org-alert" aria-live="polite"></div>
+    <div class="dashboard-layout">
+      <aside class="sidebar card" aria-label="Dashboard sections">
+        <a href="/organizer/dashboard.html">Overview</a>
+        <a href="/organizer/events.html">My events</a>
+        <a href="/organizer/checkin.html">Attendance scanner</a>
+        <a href="/organizer/report.html">Event report</a>
+      </aside>
+      <div>
+        <div id="org-stats" class="grid grid-3"></div>
+        <section class="card section-spaced">
+          <h2 class="section-title">Assigned events</h2>
+          <div id="org-events"></div>
+        </section>
+      </div>
+    </div>
+  </main>
+  <footer>EVENTORA · College Event Management System</footer>
+  <script src="/assets/js/config.js"></script>
+  <script type="module" src="/assets/js/pages/organizer.js"></script>
+</body>
+</html>

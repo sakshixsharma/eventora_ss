@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Sign up — EVENTORA</title>
+  <link rel="stylesheet" href="/assets/css/style.css">
+</head>
+<body>
+  <header class="site-header">
+    <div class="nav-wrap">
+      <nav id="site-nav" aria-label="Main navigation"></nav>
+      <span id="nav-user" class="nav-user"></span>
+    </div>
+  </header>
+  <main>
+    <div class="card card-narrow">
+      <h1 class="section-title">Student sign up</h1>
+      <p class="section-subtitle">Register to browse and join college events.</p>
+      <div id="register-alert" aria-live="polite"></div>
+      <form id="register-form" class="form-grid" novalidate>
+        <div>
+          <label for="name">Full name</label>
+          <input id="name" name="name" type="text" autocomplete="name" required>
+        </div>
+        <div>
+          <label for="email">Email</label>
+          <input id="email" name="email" type="email" autocomplete="email" required>
+        </div>
+        <div>
+          <label for="password">Password (8+ characters)</label>
+          <input id="password" name="password" type="password" autocomplete="new-password" minlength="8" required>
+        </div>
+        <div>
+          <label for="department">Department</label>
+          <input id="department" name="department" type="text" autocomplete="organization-title">
+        </div>
+        <div class="form-row">
+          <div>
+            <label for="roll_number">Roll number</label>
+            <input id="roll_number" name="roll_number" type="text">
+          </div>
+          <div>
+            <label for="phone">Phone</label>
+            <input id="phone" name="phone" type="tel" autocomplete="tel">
+          </div>
+        </div>
+        <button class="btn btn-primary" type="submit">Create account</button>
+      </form>
+      <p>Already registered? <a href="/login.html">Log in</a>.</p>
+    </div>
+  </main>
+  <footer>EVENTORA · College Event Management System</footer>
+  <script src="/assets/js/config.js"></script>
+  <script type="module" src="/assets/js/pages/register.js"></script>
+</body>
+</html>

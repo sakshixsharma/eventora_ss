@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Student dashboard — EVENTORA</title>
+  <link rel="stylesheet" href="/assets/css/style.css">
+</head>
+<body>
+  <header class="site-header">
+    <div class="nav-wrap">
+      <nav id="site-nav" aria-label="Main navigation"></nav>
+      <span id="nav-user" class="nav-user"></span>
+    </div>
+  </header>
+  <main>
+    <h1 class="section-title">Student dashboard</h1>
+    <div id="dash-alert" aria-live="polite"></div>
+    <div class="dashboard-layout">
+      <aside class="sidebar card" aria-label="Dashboard sections">
+        <a href="/student/dashboard.html">Overview</a>
+        <a href="/student/registrations.html">My registrations</a>
+        <a href="/student/profile.html">Profile</a>
+        <a href="/">Browse events</a>
+      </aside>
+      <div>
+        <div id="student-stats" class="grid grid-3" aria-label="Registration summary"></div>
+        <section class="card section-spaced" aria-labelledby="upcoming-title">
+          <h2 id="upcoming-title" class="section-title">Upcoming events</h2>
+          <div id="student-upcoming"></div>
+        </section>
+        <section class="card" aria-labelledby="notif-title">
+          <h2 id="notif-title" class="section-title">Notifications <span id="unread-count" class="badge"></span></h2>
+          <div id="student-notifications"></div>
+        </section>
+      </div>
+    </div>
+  </main>
+  <footer>EVENTORA · College Event Management System</footer>
+  <script src="/assets/js/config.js"></script>
+  <script type="module" src="/assets/js/pages/student.js"></script>
+</body>
+</html>

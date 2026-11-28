@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Reports — EVENTORA</title>
+  <link rel="stylesheet" href="/assets/css/style.css">
+</head>
+<body>
+  <header class="site-header">
+    <div class="nav-wrap">
+      <nav id="site-nav" aria-label="Main navigation"></nav>
+      <span id="nav-user" class="nav-user"></span>
+    </div>
+  </header>
+  <main>
+    <div class="dashboard-layout">
+      <aside class="sidebar card" aria-label="Admin sections">
+        <a href="/admin/dashboard.html">Overview</a>
+        <a href="/admin/events.html">Event manager</a>
+        <a href="/admin/users.html">User manager</a>
+        <a href="/admin/reports.html">Reports</a>
+      </aside>
+      <div>
+        <h1 class="section-title">Reports</h1>
+        <div id="report-alert" aria-live="polite"></div>
+        <div id="report-stats" class="grid grid-4"></div>
+        <section class="card section-spaced">
+          <h2 class="section-title">Event-wise report</h2>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr><th scope="col">Event</th><th scope="col">Category</th><th scope="col">Registered</th><th scope="col">Present</th><th scope="col">Absent</th><th scope="col">Participation</th><th scope="col">CSV</th></tr>
+              </thead>
+              <tbody id="report-rows"></tbody>
+            </table>
+          </div>
+        </section>
+        <section class="card section-spaced">
+          <h2 class="section-title">Event details</h2>
+          <label for="event-select">Select event</label>
+          <select id="event-select"></select>
+          <div id="detail-report"></div>
+        </section>
+      </div>
+    </div>
+  </main>
+  <footer>EVENTORA · College Event Management System</footer>
+  <script src="/assets/js/config.js"></script>
+  <script type="module" src="/assets/js/pages/reports.js"></script>
+</body>
+</html>

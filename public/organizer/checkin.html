@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Attendance scanner — EVENTORA</title>
+  <link rel="stylesheet" href="/assets/css/style.css">
+</head>
+<body>
+  <header class="site-header">
+    <div class="nav-wrap">
+      <nav id="site-nav" aria-label="Main navigation"></nav>
+      <span id="nav-user" class="nav-user"></span>
+    </div>
+  </header>
+  <main>
+    <h1 class="section-title">Attendance scanner</h1>
+    <p class="section-subtitle">Paste a QR token or search by registration code / roll number. Camera scanning is used when the browser supports it.</p>
+    <div id="scan-alert" aria-live="polite"></div>
+    <section class="card">
+      <label for="event-select">Event</label>
+      <select id="event-select"></select>
+      <form id="manual-form" class="form-grid section-spaced">
+        <div>
+          <label for="reference">QR token, registration code or roll number</label>
+          <input id="reference" name="reference" type="text" autocomplete="off" required>
+        </div>
+        <button class="btn btn-primary" type="submit">Check in</button>
+      </form>
+      <div id="scan-result" class="scanner-result idle" role="status" aria-live="assertive">Select an event and enter a pass value.</div>
+      <div class="btn-row">
+        <button id="start-camera" class="btn btn-ghost" type="button">Start camera scanner</button>
+        <button id="stop-camera" class="btn btn-ghost" type="button" disabled>Stop camera</button>
+      </div>
+      <video id="scanner-video" playsinline muted hidden></video>
+      <p id="camera-note" class="section-subtitle"></p>
+    </section>
+  </main>
+  <footer>EVENTORA · College Event Management System</footer>
+  <script src="/assets/js/config.js"></script>
+  <script type="module" src="/assets/js/pages/checkin.js"></script>
+</body>
+</html>
