@@ -1,0 +1,12 @@
+﻿node_modules/
+.env
+.env.*
+!.env.example
+cookies*.txt
+login.json
+*.log
+.DS_Store
+
+# uploads - keep directory marker
+public/uploads/*
+!public/uploads/.gitkeep
