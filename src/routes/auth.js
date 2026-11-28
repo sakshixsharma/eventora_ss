@@ -27,7 +27,7 @@ router.post(
   '/register',
   [
     body('name').trim().notEmpty().withMessage('Name is required'),
-    body('email').isEmail().normalizeEmail().withMessage('Valid email required'),
+    body('email').trim().isEmail().normalizeEmail().withMessage('Valid email required'),
     body('password').isLength({ min: 8 }).withMessage('Password must be at least 8 characters'),
     body('department').optional({ values: 'falsy' }).trim().isLength({ max: 120 }),
     body('roll_number').optional({ values: 'falsy' }).trim().isLength({ max: 50 }),
@@ -36,8 +36,9 @@ router.post(
   handleValidation,
   async (req, res, next) => {
     try {
-      const { name, email, password, department, roll_number, phone } = req.body;
-      const existing = await pool.query('SELECT id FROM users WHERE email = $1', [email]);
+      const { name, password, department, roll_number, phone } = req.body;
+      const email = typeof req.body.email === 'string' ? req.body.email.trim().toLowerCase() : req.body.email;
+      const existing = await pool.query('SELECT id FROM users WHERE LOWER(email) = LOWER($1)', [email]);
       if (existing.rowCount) return res.status(409).json({ error: 'Email already registered' });
       if (roll_number) {
         const roll = await pool.query('SELECT id FROM users WHERE roll_number = $1', [roll_number]);
@@ -68,14 +69,16 @@ router.post(
 router.post(
   '/login',
   [
-    body('email').isEmail().normalizeEmail().withMessage('Valid email required'),
+    body('email').trim().isEmail().normalizeEmail().withMessage('Valid email required'),
     body('password').notEmpty().withMessage('Password is required'),
   ],
   handleValidation,
   async (req, res, next) => {
     try {
-      const { email, password } = req.body;
-      const result = await pool.query('SELECT * FROM users WHERE email = $1', [email]);
+      const email = typeof req.body.email === 'string' ? req.body.email.trim().toLowerCase() : req.body.email;
+      const { password } = req.body;
+      // Case-insensitive lookup handles legacy/mixed-case stored emails safely.
+      const result = await pool.query('SELECT * FROM users WHERE LOWER(email) = LOWER($1) LIMIT 1', [email]);
       const user = result.rows[0];
 
       // Safe server-side diagnostics for ops logs; never log passwords or hashes.
@@ -88,7 +91,17 @@ router.post(
         console.warn(`Login rejected: inactive user_id=${user.id} role=${user.role}`);
         return res.status(401).json({ error: 'Invalid credentials' });
       }
-      const ok = await bcrypt.compare(password, user.password_hash);
+      if (typeof user.password_hash !== 'string' || user.password_hash.length < 20) {
+        console.warn(`Login rejected: invalid_password_hash user_id=${user.id} role=${user.role}`);
+        return res.status(401).json({ error: 'Invalid credentials' });
+      }
+      let ok = false;
+      try {
+        ok = await bcrypt.compare(password, user.password_hash);
+      } catch (err) {
+        console.warn(`Login rejected: password_compare_error user_id=${user.id} role=${user.role}`);
+        return res.status(401).json({ error: 'Invalid credentials' });
+      }
       if (!ok) {
         console.warn(`Login rejected: password_mismatch user_id=${user.id} role=${user.role}`);
         return res.status(401).json({ error: 'Invalid credentials' });

@@ -261,6 +261,58 @@ async function main() {
     assert(data.user.role === 'student', `role ${data.user.role}`);
   });
 
+  await check('login accepts email case/whitespace normalization', async () => {
+    const c = new Client(base);
+    const response = await c.unsafe('POST', '/api/auth/login', { email: '  STUDENT1@EVENTORA.EDU  ', password: seedPassword });
+    const data = await response.json().catch(() => null);
+    assert(response.status === 200, `status ${response.status}: ${data?.error || ''}`);
+    assert(data?.user?.email === 'student1@eventora.edu', `email ${data?.user?.email}`);
+  });
+
+  await check('invalid password returns 401 and does not create session', async () => {
+    const c = new Client(base);
+    const response = await c.unsafe('POST', '/api/auth/login', { email: 'student1@eventora.edu', password: 'WrongPassword123!' });
+    assert(response.status === 401, `status ${response.status}`);
+    const me = await c.json('/api/auth/me');
+    assert(me.response.status === 401, `me status ${me.response.status}`);
+  });
+
+  await check('unknown email returns 401', async () => {
+    const c = new Client(base);
+    const response = await c.unsafe('POST', '/api/auth/login', { email: 'missing-user@eventora.edu', password: seedPassword });
+    assert(response.status === 401, `status ${response.status}`);
+  });
+
+  await check('inactive account returns 401', async () => {
+    const adminClient = new Client(base);
+    await adminClient.login('admin@eventora.edu');
+    const created = await adminClient.unsafe('POST', '/api/users', {
+      name: 'Inactive User',
+      email: `inactive${suffix}@eventora.edu`,
+      password: seedPassword,
+      role: 'student',
+    });
+    const createdData = await created.json().catch(() => null);
+    assert(created.status === 201, `create status ${created.status}: ${createdData?.error || ''}`);
+    const deactivated = await adminClient.unsafe('PUT', `/api/users/${createdData.user.id}`, { is_active: false });
+    const deactivatedData = await deactivated.json().catch(() => null);
+    assert(deactivated.status === 200, `deactivate status ${deactivated.status}: ${deactivatedData?.error || ''}`);
+    const c = new Client(base);
+    const response = await c.unsafe('POST', '/api/auth/login', { email: `inactive${suffix}@eventora.edu`, password: seedPassword });
+    assert(response.status === 401, `status ${response.status}`);
+  });
+
+  await check('/api/auth/me works after login and 401 after logout', async () => {
+    const c = new Client(base);
+    await c.login('student1@eventora.edu');
+    const me = await c.json('/api/auth/me');
+    assert(me.response.status === 200 && me.data?.user?.id, 'me after login failed');
+    const logout = await c.unsafe('POST', '/api/auth/logout', {});
+    assert(logout.status === 200, `logout status ${logout.status}`);
+    const me2 = await c.json('/api/auth/me');
+    assert(me2.response.status === 401, `me after logout ${me2.response.status}`);
+  });
+
   await check('organizer and admin log in', async () => {
     await organizer.login('organizer1@eventora.edu');
     await admin.login('admin@eventora.edu');
