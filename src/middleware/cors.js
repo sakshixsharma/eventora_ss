@@ -7,10 +7,24 @@ function parseOrigins(value) {
     .filter(Boolean);
 }
 
-const allowedOrigins = new Set([
-  ...parseOrigins(process.env.CLIENT_ORIGIN),
-  ...parseOrigins(process.env.FRONTEND_URL),
-]);
+function isValidHttpsOrigin(value) {
+  try {
+    const url = new URL(value);
+    return url.protocol === 'https:' && Boolean(url.hostname);
+  } catch {
+    return false;
+  }
+}
+
+// Explicitly configured origins only. No wildcard *.vercel.app trust.
+const configuredOrigins = new Set();
+for (const origin of [...parseOrigins(process.env.CLIENT_ORIGIN), ...parseOrigins(process.env.FRONTEND_URL)]) {
+  if (isValidHttpsOrigin(origin) || (!isProd && isLocalOrigin(origin))) {
+    configuredOrigins.add(origin);
+  }
+}
+// Known production frontend.
+configuredOrigins.add('https://eventora-ss.vercel.app');
 
 function appendVary(res, value) {
   const existing = res.getHeader('Vary');
@@ -24,7 +38,7 @@ function isLocalOrigin(origin) {
 }
 
 function isAllowed(origin, host) {
-  if (!origin) return true; // Same-origin requests and non-browser clients.
+  if (!origin) return true; // No Origin: non-browser/server/health checks.
 
   let requestOrigin;
   try {
@@ -33,16 +47,18 @@ function isAllowed(origin, host) {
     return false;
   }
 
-  // The Express server also serves the frontend in local/dev deployments.
+  const normalized = origin.replace(/\/+$/, '');
+  // Express may serve frontend+API on same host in local/dev.
   if (host && requestOrigin.host.toLowerCase() === host.toLowerCase()) return true;
-  if (allowedOrigins.has(origin.replace(/\/+$/, ''))) return true;
-  return !isProd && isLocalOrigin(origin);
+  if (configuredOrigins.has(normalized)) return true;
+  return !isProd && isLocalOrigin(normalized);
 }
 
 function cors(req, res, next) {
   const origin = req.get('Origin');
   if (!origin) return next();
 
+  appendVary(res, 'Origin');
   if (!isAllowed(origin, req.get('Host'))) {
     if (req.path.startsWith('/api')) {
       return res.status(403).json({ error: 'Origin not allowed' });
@@ -50,15 +66,15 @@ function cors(req, res, next) {
     return res.status(403).send('Origin not allowed');
   }
 
-  res.setHeader('Access-Control-Allow-Origin', origin.replace(/\/+$/, ''));
+  const normalized = origin.replace(/\/+$/, '');
+  res.setHeader('Access-Control-Allow-Origin', normalized);
   res.setHeader('Access-Control-Allow-Credentials', 'true');
   res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, PATCH, DELETE, OPTIONS');
   res.setHeader('Access-Control-Allow-Headers', 'Content-Type, x-csrf-token');
   res.setHeader('Access-Control-Max-Age', '600');
-  appendVary(res, 'Origin');
 
   if (req.method === 'OPTIONS') return res.status(204).end();
   return next();
 }
 
-module.exports = { cors, allowedOrigins };
+module.exports = { cors, allowedOrigins: configuredOrigins, isAllowed, parseOrigins };

@@ -22,8 +22,11 @@ function runtimeMisconfigMessage() {
   if (typeof window === 'undefined') return '';
   const host = window.location.hostname || '';
   const isLocal = /^(localhost|127\.0\.0\.1|\[::1\])$/i.test(host);
+  if (!isLocal && API_BASE) {
+    return 'Deployed frontend must use same-origin /api proxy. Clear API_BASE_URL/EVENTORA_DIRECT_API and redeploy.';
+  }
   if (API_BASE && /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/i.test(API_BASE) && !isLocal) {
-    return 'Frontend API base URL points to localhost in a deployed environment. Set API_BASE_URL to your Render backend URL or use same-origin /api proxy.';
+    return 'Frontend API base URL points to localhost in a deployed environment.';
   }
   return '';
 }

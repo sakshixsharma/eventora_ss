@@ -10,8 +10,8 @@ function cookieSecure() {
 function cookieSameSite() {
   const requested = String(process.env.COOKIE_SAMESITE || '').toLowerCase();
   if (['lax', 'strict', 'none'].includes(requested)) return requested;
-  // Same-origin Vercel proxy -> Render backend can use Lax. Cross-origin deployments
-  // should explicitly set COOKIE_SAMESITE=none and COOKIE_SECURE=true.
+  // Approved production architecture uses same-origin Vercel /api proxy -> Render.
+  // SameSite=Lax is sufficient and safer; cross-site None is only for explicit override.
   return 'lax';
 }
 

@@ -1,4 +1,4 @@
-import { api, resetCsrf } from '../api.js';
+import { api, resetCsrf, fetchCsrf } from '../api.js';
 import { initNav, setAlert, showToast } from '../ui.js';
 
 const form = document.getElementById('login-form');
@@ -16,7 +16,6 @@ function formatLoginError(err) {
     ? ` (request: ${d.url}; status: ${d.status}; content-type: ${d.contentType || 'unknown'}; ${d.json ? 'json' : d.html ? 'html' : 'non-json'})`
     : '';
   const msg = err && err.message ? err.message : 'Login failed. Please try again.';
-  // Do not expose secrets/stack traces; diagnostic contains only safe metadata.
   return `${msg}${details}`;
 }
 
@@ -24,13 +23,23 @@ form.addEventListener('submit', async (event) => {
   event.preventDefault();
   setAlert(alertBox, '');
   const button = form.querySelector('button[type="submit"]');
+  if (button.disabled) return;
   button.disabled = true;
   try {
+    // Ensure CSRF is ready before submit to avoid login race.
+    await fetchCsrf();
     const data = await api.post('/api/auth/login', {
       email: document.getElementById('email').value.trim(),
       password: document.getElementById('password').value,
     });
-    resetCsrf();
+    // Server rotates CSRF on login; use returned token if present, else refresh.
+    if (data && data.csrfToken) {
+      // api.js manages token internally by fetching; force refresh to pick up new session-bound token.
+      resetCsrf();
+      await fetchCsrf(true);
+    } else {
+      resetCsrf();
+    }
     const user = data && data.user ? data.user : null;
     if (!user || !user.role) {
       throw new Error('Login succeeded but user profile was missing. Please try again.');
@@ -44,7 +53,6 @@ form.addEventListener('submit', async (event) => {
     showToast(`Welcome, ${meUser.name || user.name || 'back'}`, 'success');
     window.location.href = dashboardFor(meUser.role);
   } catch (err) {
-    // Safe console diagnostic for debugging deployed config issues.
     if (err && err.diagnostic) console.warn('Login request diagnostic:', err.diagnostic);
     setAlert(alertBox, formatLoginError(err), 'error');
     button.disabled = false;

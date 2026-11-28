@@ -8,19 +8,23 @@ const source = path.join(root, 'public');
 const output = path.join(root, 'dist');
 
 // API_BASE_URL is baked into the static frontend at build time.
-// Default is empty = same-origin requests. On Vercel production, same-origin
-// /api/* requests are proxied to the Render backend via vercel.json rewrites,
-// avoiding cross-site cookie restrictions.
+// Approved production architecture: browser uses same-origin /api/* on Vercel,
+// and Vercel rewrites/proxies /api/* to Render server-side.
 const rawApiBase = String(process.env.API_BASE_URL || process.env.VITE_API_BASE_URL || '').trim().replace(/\/+$/, '');
 const isVercelProduction = process.env.VERCEL === '1' && process.env.VERCEL_ENV === 'production';
-
-// In Vercel production, prefer same-origin proxy even if an old cross-origin
-// API_BASE_URL is still configured, unless explicitly opting into direct mode.
 const forceDirectApi = String(process.env.EVENTORA_DIRECT_API || '').toLowerCase() === 'true';
-const apiBase = (isVercelProduction && !forceDirectApi) ? '' : rawApiBase;
+
+// In Vercel production, enforce same-origin proxy. Do not allow env vars to silently
+// switch production to direct Render cross-origin calls.
+const apiBase = isVercelProduction ? '' : rawApiBase;
+
+if (isVercelProduction && forceDirectApi) {
+  console.error('EVENTORA_DIRECT_API is not allowed for Vercel production. Use same-origin /api proxy.');
+  process.exit(1);
+}
 
 if (apiBase && !/^https?:\/\//i.test(apiBase)) {
-  console.error('API_BASE_URL must be an absolute http(s) URL, for example https://eventora-api.onrender.com');
+  console.error('API_BASE_URL must be an absolute http(s) URL, or empty for same-origin /api.');
   process.exit(1);
 }
 
@@ -39,8 +43,8 @@ if (apiBase) {
   }
 }
 
-if (isVercelProduction && rawApiBase && !forceDirectApi) {
-  console.log('Vercel production build: using same-origin /api proxy via vercel.json rewrites (ignoring cross-origin API_BASE_URL).');
+if (isVercelProduction) {
+  console.log('Vercel production build: using same-origin /api proxy via vercel.json rewrites.');
 }
 
 // Pure Node.js file operations: works on Windows, Linux and macOS without

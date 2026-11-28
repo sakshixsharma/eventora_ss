@@ -1,3 +1,4 @@
+const crypto = require('crypto');
 const { doubleCsrf } = require('csrf-csrf');
 const { isProd, cookieSecure, cookieSameSite } = require('../config/security');
 
@@ -9,12 +10,23 @@ function getSecret() {
   return secret || 'dev-csrf-secret-change-me';
 }
 
+function ensureCsrfSid(req) {
+  if (!req.session) return '';
+  if (typeof req.session.csrfSid !== 'string' || req.session.csrfSid.length < 32) {
+    req.session.csrfSid = crypto.randomBytes(32).toString('hex');
+  }
+  return req.session.csrfSid;
+}
+
 const csrf = doubleCsrf({
   getSecret,
-  getSessionIdentifier: (req) => (req.session && req.session.id ? String(req.session.id) : ''),
+  // Bind CSRF to a per-session random identifier stored server-side in the session.
+  // This remains valid across requests in the same session and is rotated on login/logout
+  // by issuing a fresh token after session lifecycle changes.
+  getSessionIdentifier: (req) => ensureCsrfSid(req),
   cookieName: 'eventora.x-csrf-token',
   cookieOptions: {
-    httpOnly: false, // The browser client must read this value to echo the header.
+    httpOnly: false, // Browser client must read/echo this double-submit value.
     sameSite: cookieSameSite(),
     secure: cookieSecure(),
     path: '/',
@@ -40,6 +52,8 @@ function safeCsrfDiagnostic(req) {
 }
 
 function doubleCsrfProtection(req, res, next) {
+  // Ensure session has CSRF binding before validation/generation paths.
+  if (req.session) ensureCsrfSid(req);
   return baseDoubleCsrfProtection(req, res, (err) => {
     if (!err) return next();
     const isCsrf = err.code === 'EBADCSRFTOKEN' || err.code === 'InvalidCsrfToken' || err.status === 403;
@@ -54,30 +68,33 @@ function doubleCsrfProtection(req, res, next) {
   });
 }
 
+function issueCsrfToken(req, res, overwrite = true) {
+  ensureCsrfSid(req);
+  return generateToken(req, res, overwrite);
+}
+
 function csrfTokenRoute(req, res, next) {
   res.set('Cache-Control', 'no-store');
+  if (!req.session) {
+    return res.status(500).json({ error: 'Session unavailable' });
+  }
 
-  const issueToken = () => {
+  ensureCsrfSid(req);
+  const sendToken = () => {
     try {
-      // Issue a fresh token bound to the current session.
-      const csrfToken = generateToken(req, res, true);
+      const csrfToken = issueCsrfToken(req, res, true);
       return res.json({ csrfToken });
     } catch (err) {
       return next(err);
     }
   };
 
-  if (!req.session) {
-    return res.status(500).json({ error: 'Session unavailable' });
-  }
-
-  // Ensure session is persisted so CSRF/session identifiers are stable across requests.
-  if (req.session.id && req.cookies && req.cookies['eventora.sid']) return issueToken();
-  req.session.csrfIssued = true;
+  // Persist session so CSRF binding is stable across requests.
+  if (req.session.id && req.cookies && req.cookies['eventora.sid']) return sendToken();
   return req.session.save((err) => {
     if (err) return next(err);
-    return issueToken();
+    return sendToken();
   });
 }
 
-module.exports = { doubleCsrfProtection, csrfTokenRoute, generateToken };
+module.exports = { doubleCsrfProtection, csrfTokenRoute, generateToken, issueCsrfToken, ensureCsrfSid };

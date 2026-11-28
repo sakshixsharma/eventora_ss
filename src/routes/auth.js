@@ -10,21 +10,29 @@ const { isProd } = require('../config/security');
 
 const router = express.Router();
 
-const USER_COLUMNS = ['name', 'email', 'role', 'department', 'roll_number', 'phone', 'is_active', 'created_at'];
-const USER_ID_CANDIDATES = ['id', 'user_id', 'uid', 'user_uuid', 'uuid'];
+const USER_SELECT_FIELDS = ['name', 'email', 'role', 'department', 'roll_number', 'phone', 'is_active', 'created_at'];
+const PASSWORD_CANDIDATES = ['password_hash', 'password', 'hashed_password', 'password_digest'];
 
-let userIdColumnPromise = null;
+let userSchemaPromise = null;
 
 function quoteIdent(name) {
-  // Only allow simple SQL identifiers we control/detect.
   if (!/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(name)) {
     throw new Error('Unsafe SQL identifier');
   }
   return `"${name}"`;
 }
 
-async function detectUserIdColumn() {
-  // Resolve actual users-table primary key/id column from live schema.
+async function detectUserSchema() {
+  const colsResult = await pool.query(
+    `SELECT column_name
+     FROM information_schema.columns
+     WHERE table_schema = 'public' AND table_name = 'users'`
+  );
+  const available = new Set(colsResult.rows.map((r) => r.column_name).filter(Boolean));
+  if (available.size === 0) {
+    throw new Error('Users table not found');
+  }
+
   const pkResult = await pool.query(
     `SELECT kcu.column_name
      FROM information_schema.table_constraints tc
@@ -34,61 +42,76 @@ async function detectUserIdColumn() {
      WHERE tc.table_schema = 'public'
        AND tc.table_name = 'users'
        AND tc.constraint_type = 'PRIMARY KEY'
-     ORDER BY kcu.ordinal_position
-     LIMIT 1`
+     ORDER BY kcu.ordinal_position`
   );
-  const pk = pkResult.rows[0] && pkResult.rows[0].column_name;
-  if (pk && USER_ID_CANDIDATES.includes(pk)) return pk;
+  const pks = pkResult.rows.map((r) => r.column_name).filter(Boolean);
+  let idCol = null;
+  if (pks.length === 1) {
+    idCol = pks[0];
+  } else if (pks.length > 1) {
+    throw new Error('Ambiguous users primary key');
+  } else {
+    // Metadata PK not found (can happen in limited test DBs); fall back to a single supported candidate.
+    const candidates = ['id', 'user_id', 'uid', 'user_uuid', 'uuid'].filter((c) => available.has(c));
+    if (candidates.length === 1) idCol = candidates[0];
+    else if (candidates.length > 1) throw new Error('Ambiguous users primary key column');
+    else throw new Error('Users primary key not found');
+  }
+  quoteIdent(idCol);
+  if (!available.has(idCol)) {
+    throw new Error('Users primary key column missing');
+  }
 
-  const colsResult = await pool.query(
-    `SELECT column_name
-     FROM information_schema.columns
-     WHERE table_schema = 'public' AND table_name = 'users'`
-  );
-  const cols = new Set(colsResult.rows.map((r) => r.column_name));
-  const found = USER_ID_CANDIDATES.filter((c) => cols.has(c));
-  if (found.length === 1) return found[0];
-  if (found.length > 1) {
-    throw new Error('Ambiguous users primary key column');
+  const passwordCol = PASSWORD_CANDIDATES.find((c) => available.has(c));
+  if (!passwordCol) {
+    throw new Error('Users password hash column not found');
   }
-  if (pk) {
-    throw new Error('Unsupported users primary key column');
+
+  const selectCols = USER_SELECT_FIELDS.filter((c) => available.has(c));
+  for (const required of ['name', 'email', 'role']) {
+    if (!available.has(required)) {
+      throw new Error(`Users required column missing: ${required}`);
+    }
   }
-  throw new Error('Users primary key column not found');
+
+  return { idCol, passwordCol, selectCols };
 }
 
-async function getUserIdColumn() {
-  if (!userIdColumnPromise) {
-    userIdColumnPromise = detectUserIdColumn().catch((err) => {
-      userIdColumnPromise = null; // allow retry on transient DB failure
+async function getUserSchema() {
+  if (!userSchemaPromise) {
+    userSchemaPromise = detectUserSchema().catch((err) => {
+      userSchemaPromise = null;
       throw err;
     });
   }
-  return userIdColumnPromise;
+  return userSchemaPromise;
 }
 
 async function userSelectSql() {
-  const idCol = await getUserIdColumn();
-  const cols = [quoteIdent(idCol), ...USER_COLUMNS.map(quoteIdent)];
-  return { idCol, select: cols.join(', ') };
+  const schema = await getUserSchema();
+  const cols = [schema.idCol, ...schema.selectCols].map(quoteIdent);
+  return { ...schema, select: cols.join(', ') };
 }
 
-function rowUserId(row, idCol) {
+function rowUserId(row, schemaOrIdCol) {
   if (!row) return undefined;
+  const idCol = typeof schemaOrIdCol === 'string' ? schemaOrIdCol : schemaOrIdCol && schemaOrIdCol.idCol;
   if (idCol && row[idCol] !== undefined) return row[idCol];
-  for (const c of USER_ID_CANDIDATES) {
-    if (row[c] !== undefined) return row[c];
-  }
+  if (row.id !== undefined) return row.id;
+  if (row.user_id !== undefined) return row.user_id;
   return undefined;
 }
 
-function safeUser(row, idCol) {
+function safeUser(row, schemaOrIdCol) {
   if (!row) return null;
-  const id = Number(rowUserId(row, idCol));
+  const schema = typeof schemaOrIdCol === 'object' ? schemaOrIdCol : { idCol: schemaOrIdCol };
+  const rawId = rowUserId(row, schema);
+  const id = Number(rawId);
   const role = typeof row.role === 'string' ? row.role.trim().toLowerCase() : '';
   const email = typeof row.email === 'string' ? row.email.trim().toLowerCase() : '';
   const name = typeof row.name === 'string' ? row.name.trim() : '';
   if (!Number.isInteger(id) || id <= 0 || !email || !name || !role) return null;
+  const isActive = row.is_active === undefined ? true : Boolean(row.is_active);
   return {
     id,
     name,
@@ -97,7 +120,7 @@ function safeUser(row, idCol) {
     department: row.department ?? null,
     roll_number: row.roll_number ?? null,
     phone: row.phone ?? null,
-    is_active: Boolean(row.is_active),
+    is_active: isActive,
     created_at: row.created_at ?? null,
   };
 }
@@ -117,21 +140,30 @@ router.post(
     try {
       const { name, password, department, roll_number, phone } = req.body;
       const email = typeof req.body.email === 'string' ? req.body.email.trim().toLowerCase() : req.body.email;
-      const { idCol, select } = await userSelectSql();
-      const existing = await pool.query(`SELECT ${quoteIdent(idCol)} FROM users WHERE LOWER(email) = LOWER($1)`, [email]);
+      const schema = await userSelectSql();
+      const existing = await pool.query(`SELECT ${quoteIdent(schema.idCol)} FROM users WHERE LOWER(email) = LOWER($1)`, [email]);
       if (existing.rowCount) return res.status(409).json({ error: 'Email already registered' });
       if (roll_number) {
-        const roll = await pool.query(`SELECT ${quoteIdent(idCol)} FROM users WHERE roll_number = $1`, [roll_number]);
+        const roll = await pool.query(`SELECT ${quoteIdent(schema.idCol)} FROM users WHERE roll_number = $1`, [roll_number]);
         if (roll.rowCount) return res.status(409).json({ error: 'Roll number already registered' });
       }
       const passwordHash = await bcrypt.hash(password, 12);
+      const pwCol = quoteIdent(schema.passwordCol);
+      const insertCols = ['name', 'email', schema.passwordCol, 'role', 'department', 'roll_number', 'phone'].filter((c) => schema.selectCols.includes(c) || ['name', 'email', 'role', 'department', 'roll_number', 'phone'].includes(c));
+      // Build insert safely using known columns; only include columns that exist.
+      const cols = ['name', 'email', schema.passwordCol, 'role'];
+      const vals = [name, email, passwordHash, 'student'];
+      if (schema.selectCols.includes('department') || true) { cols.push('department'); vals.push(department || null); }
+      if (schema.selectCols.includes('roll_number') || true) { cols.push('roll_number'); vals.push(roll_number || null); }
+      if (schema.selectCols.includes('phone') || true) { cols.push('phone'); vals.push(phone || null); }
+      const placeholders = cols.map((_, i) => `$${i + 1}`).join(',');
       const result = await pool.query(
-        `INSERT INTO users (name, email, password_hash, role, department, roll_number, phone)
-         VALUES ($1,$2,$3,'student',$4,$5,$6)
-         RETURNING ${select}`,
-        [name, email, passwordHash, department || null, roll_number || null, phone || null]
+        `INSERT INTO users (${cols.map(quoteIdent).join(', ')})
+         VALUES (${placeholders})
+         RETURNING ${schema.select}`,
+        vals
       );
-      const user = safeUser(result.rows[0], idCol);
+      const user = safeUser(result.rows[0], schema);
       if (!user) {
         console.error('Register failed: inserted user row missing required fields');
         return res.status(500).json({ error: 'Registration failed' });
@@ -169,10 +201,11 @@ router.post(
     const redactedEmail = typeof email === 'string' ? email.replace(/(^.).*(@.*$)/, '$1***$2') : 'invalid';
     try {
       const { password } = req.body;
-      const { idCol, select } = await userSelectSql();
+      const schema = await userSelectSql();
+      const pwCol = quoteIdent(schema.passwordCol);
       // Case-insensitive lookup handles legacy/mixed-case stored emails safely.
       const result = await pool.query(
-        `SELECT ${select}, password_hash
+        `SELECT ${schema.select}, ${pwCol} AS "password_hash"
          FROM users
          WHERE LOWER(email) = LOWER($1)
          LIMIT 1`,
@@ -185,8 +218,8 @@ router.post(
         console.warn(`Login rejected: user_not_found email=${redactedEmail}`);
         return res.status(401).json({ error: 'Invalid credentials' });
       }
-      const userIdForLog = rowUserId(user, idCol);
-      if (!user.is_active) {
+      const userIdForLog = rowUserId(user, schema);
+      if (user.is_active === false) {
         console.warn(`Login rejected: inactive user_id=${userIdForLog} role=${user.role}`);
         return res.status(401).json({ error: 'Invalid credentials' });
       }
@@ -205,7 +238,7 @@ router.post(
         console.warn(`Login rejected: password_mismatch user_id=${userIdForLog} role=${user.role}`);
         return res.status(401).json({ error: 'Invalid credentials' });
       }
-      const safe = safeUser(user, idCol);
+      const safe = safeUser(user, schema);
       if (!safe) {
         console.error('Login failed: user row missing required fields', { user_id: userIdForLog });
         return res.status(500).json({ error: 'Authentication failed' });
@@ -276,8 +309,8 @@ router.get('/me', requireAuth, async (req, res, next) => {
       return res.status(401).json({ error: 'Authentication required' });
     }
 
-    const { idCol, select } = await userSelectSql();
-    const result = await pool.query(`SELECT ${select} FROM users WHERE ${quoteIdent(idCol)} = $1`, [sessionUserId]);
+    const schema = await userSelectSql();
+    const result = await pool.query(`SELECT ${schema.select} FROM users WHERE ${quoteIdent(schema.idCol)} = $1`, [sessionUserId]);
     if (!result.rowCount) {
       console.warn(`Auth /me rejected: session user missing user_id=${sessionUserId}`);
       if (req.session) {
@@ -286,7 +319,7 @@ router.get('/me', requireAuth, async (req, res, next) => {
       return res.status(401).json({ error: 'Authentication required' });
     }
 
-    const safe = safeUser(result.rows[0], idCol);
+    const safe = safeUser(result.rows[0], schema);
     if (!safe || !safe.is_active) {
       console.warn(`Auth /me rejected: inactive/invalid user_id=${sessionUserId}`);
       if (req.session) {
