@@ -8,18 +8,25 @@ const { isUniqueViolation } = require('../utils/codes');
 
 const router = express.Router();
 
+const USER_SELECT = 'id, name, email, role, department, roll_number, phone, is_active, created_at';
+
 function safeUser(row) {
   if (!row) return null;
+  const id = Number(row.id);
+  const role = typeof row.role === 'string' ? row.role.trim().toLowerCase() : '';
+  const email = typeof row.email === 'string' ? row.email.trim().toLowerCase() : '';
+  const name = typeof row.name === 'string' ? row.name.trim() : '';
+  if (!Number.isInteger(id) || id <= 0 || !email || !name || !role) return null;
   return {
-    id: row.id,
-    name: row.name,
-    email: row.email,
-    role: row.role,
-    department: row.department,
-    roll_number: row.roll_number,
-    phone: row.phone,
-    is_active: row.is_active,
-    created_at: row.created_at,
+    id,
+    name,
+    email,
+    role,
+    department: row.department ?? null,
+    roll_number: row.roll_number ?? null,
+    phone: row.phone ?? null,
+    is_active: Boolean(row.is_active),
+    created_at: row.created_at ?? null,
   };
 }
 
@@ -47,10 +54,15 @@ router.post(
       const passwordHash = await bcrypt.hash(password, 12);
       const result = await pool.query(
         `INSERT INTO users (name, email, password_hash, role, department, roll_number, phone)
-         VALUES ($1,$2,$3,'student',$4,$5,$6) RETURNING *`,
+         VALUES ($1,$2,$3,'student',$4,$5,$6)
+         RETURNING ${USER_SELECT}`,
         [name, email, passwordHash, department || null, roll_number || null, phone || null]
       );
       const user = safeUser(result.rows[0]);
+      if (!user) {
+        console.error('Register failed: inserted user row missing required fields');
+        return res.status(500).json({ error: 'Registration failed' });
+      }
       req.session.regenerate((err) => {
         if (err) return next(err);
         req.session.user = { id: user.id, role: user.role, email: user.email, name: user.name };
@@ -78,7 +90,13 @@ router.post(
       const email = typeof req.body.email === 'string' ? req.body.email.trim().toLowerCase() : req.body.email;
       const { password } = req.body;
       // Case-insensitive lookup handles legacy/mixed-case stored emails safely.
-      const result = await pool.query('SELECT * FROM users WHERE LOWER(email) = LOWER($1) LIMIT 1', [email]);
+      const result = await pool.query(
+        `SELECT ${USER_SELECT}, password_hash
+         FROM users
+         WHERE LOWER(email) = LOWER($1)
+         LIMIT 1`,
+        [email]
+      );
       const user = result.rows[0];
 
       // Safe server-side diagnostics for ops logs; never log passwords or hashes.
@@ -107,6 +125,10 @@ router.post(
         return res.status(401).json({ error: 'Invalid credentials' });
       }
       const safe = safeUser(user);
+      if (!safe) {
+        console.error('Login failed: user row missing required fields', { user_id: user.id });
+        return res.status(500).json({ error: 'Authentication failed' });
+      }
       req.session.regenerate((err) => {
         if (err) return next(err);
         req.session.user = { id: safe.id, role: safe.role, email: safe.email, name: safe.name };
@@ -131,11 +153,31 @@ router.post('/logout', (req, res, next) => {
 
 router.get('/me', requireAuth, async (req, res, next) => {
   try {
-    const result = await pool.query('SELECT * FROM users WHERE id = $1', [req.session.user.id]);
-    if (!result.rowCount) return res.status(401).json({ error: 'Authentication required' });
-    return res.json({ user: safeUser(result.rows[0]) });
+    const sessionUser = req.session && req.session.user;
+    const sessionUserId = Number(sessionUser && sessionUser.id);
+    if (!Number.isInteger(sessionUserId) || sessionUserId <= 0) {
+      console.warn('Auth /me rejected: invalid session user id');
+      return req.session.destroy(() => res.status(401).json({ error: 'Authentication required' }));
+    }
+
+    const result = await pool.query(`SELECT ${USER_SELECT} FROM users WHERE id = $1`, [sessionUserId]);
+    if (!result.rowCount) {
+      console.warn(`Auth /me rejected: session user missing user_id=${sessionUserId}`);
+      return req.session.destroy(() => res.status(401).json({ error: 'Authentication required' }));
+    }
+
+    const safe = safeUser(result.rows[0]);
+    if (!safe || !safe.is_active) {
+      console.warn(`Auth /me rejected: inactive/invalid user_id=${sessionUserId}`);
+      return req.session.destroy(() => res.status(401).json({ error: 'Authentication required' }));
+    }
+
+    // Keep session identity fresh for role/name changes without exposing secrets.
+    req.session.user = { id: safe.id, role: safe.role, email: safe.email, name: safe.name };
+    return res.json({ user: safe });
   } catch (err) {
-    return next(err);
+    console.error('Auth /me failed:', err && err.code ? err.code : err.message);
+    return res.status(500).json({ error: 'Unable to load authenticated user' });
   }
 });
 

@@ -94,8 +94,21 @@ function navLinks(user) {
   return links;
 }
 
-export function initNav() {
-  if (navPromise) return navPromise;
+let currentUser = null;
+let currentUserError = null;
+
+export function getCurrentUser() {
+  return currentUser;
+}
+
+export function resetAuthState() {
+  currentUser = null;
+  currentUserError = null;
+  navPromise = null;
+}
+
+export function initNav({ force = false } = {}) {
+  if (navPromise && !force) return navPromise;
   navPromise = (async () => {
     const nav = document.getElementById('site-nav');
     const userLabel = document.getElementById('nav-user');
@@ -103,12 +116,22 @@ export function initNav() {
     clear(nav);
 
     let user = null;
+    let authError = null;
     try {
       const data = await api.get('/api/auth/me');
-      user = data.user;
-    } catch {
-      user = null;
+      user = data && data.user ? data.user : null;
+    } catch (err) {
+      // Only treat explicit unauthenticated responses as logged out.
+      // Transient/server errors should not force a false logout.
+      if (err && err.status === 401) {
+        user = null;
+      } else {
+        authError = err;
+        user = null;
+      }
     }
+    currentUser = user;
+    currentUserError = authError;
 
     nav.append(el('a', { className: 'brand', href: '/', text: 'EVENTORA' }));
     const links = navLinks(user);
@@ -123,13 +146,15 @@ export function initNav() {
           await api.post('/api/auth/logout', {});
         } catch (err) {
           showToast(err.message, 'error');
+        } finally {
+          resetAuthState();
+          window.location.href = '/login.html';
         }
-        window.location.href = '/login.html';
       });
       list.append(logout);
     }
     nav.append(list);
-    if (userLabel) userLabel.textContent = user ? `${user.name} · ${user.role}` : '';
+    if (userLabel) userLabel.textContent = user && user.name && user.role ? `${user.name} · ${user.role}` : '';
     return user;
   })();
   return navPromise;
@@ -137,15 +162,27 @@ export function initNav() {
 
 export async function requireRole(...roles) {
   const user = await initNav();
-  if (!user) {
-    window.location.href = '/login.html';
+  if (user) {
+    if (!roles.includes(user.role)) {
+      window.location.href = '/';
+      return null;
+    }
+    return user;
+  }
+
+  // If /me failed due to a transient/server issue, avoid redirect loop/login bounce.
+  if (currentUserError && currentUserError.status !== 401) {
+    const alertBox = document.querySelector('[data-auth-alert], #dash-alert, #admin-alert, #org-alert');
+    if (alertBox) {
+      setAlert(alertBox, `Unable to verify session: ${currentUserError.message || 'Request failed'}`, 'error');
+    } else {
+      showToast(`Unable to verify session: ${currentUserError.message || 'Request failed'}`, 'error');
+    }
     return null;
   }
-  if (!roles.includes(user.role)) {
-    window.location.href = '/';
-    return null;
-  }
-  return user;
+
+  window.location.href = '/login.html';
+  return null;
 }
 
 export function confirmAction(message) {

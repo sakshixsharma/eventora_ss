@@ -31,8 +31,18 @@ form.addEventListener('submit', async (event) => {
       password: document.getElementById('password').value,
     });
     resetCsrf();
-    showToast(`Welcome, ${data.user.name}`, 'success');
-    window.location.href = dashboardFor(data.user.role);
+    const user = data && data.user ? data.user : null;
+    if (!user || !user.role) {
+      throw new Error('Login succeeded but user profile was missing. Please try again.');
+    }
+    // Verify session is actually established before redirecting to a protected page.
+    const me = await api.get('/api/auth/me');
+    const meUser = me && me.user ? me.user : null;
+    if (!meUser || !meUser.role) {
+      throw new Error('Session could not be verified after login. Please try again.');
+    }
+    showToast(`Welcome, ${meUser.name || user.name || 'back'}`, 'success');
+    window.location.href = dashboardFor(meUser.role);
   } catch (err) {
     // Safe console diagnostic for debugging deployed config issues.
     if (err && err.diagnostic) console.warn('Login request diagnostic:', err.diagnostic);
