@@ -104,13 +104,14 @@ The Express server can also serve the frontend directly (same-origin), which is 
 | `CSRF_SECRET` | recommended | Render / local | CSRF token secret (falls back to `SESSION_SECRET`) |
 | `CLIENT_ORIGIN` | yes in production | Render | Comma-separated allowed frontend origin(s) |
 | `FRONTEND_URL` | optional | Render | Extra allowed frontend origin(s) |
-| `API_BASE_URL` | yes on Vercel | Vercel | Render API URL baked into the static build |
+| `API_BASE_URL` | optional | Vercel/local | Optional absolute API base override. Vercel production defaults to same-origin `/api` proxy via `vercel.json`; leave empty for default. |
 | `COOKIE_SECURE` | no | Render | `true` on HTTPS deployments |
-| `COOKIE_SAMESITE` | no | Render | `none` when frontend and API are on different sites |
+| `COOKIE_SAMESITE` | no | Render | `lax` for Vercel same-origin proxy (default). Use `none` only for intentional cross-site cookie deployments with `COOKIE_SECURE=true`. |
 | `SEED_PASSWORD` | only for seeding | local/Render Shell | Password assigned to seeded demo users |
+| `SEED_UPDATE_EXISTING_PASSWORDS` | no | local/Render Shell | `true` to intentionally reset existing seeded demo users' passwords/active flag; default `false` avoids overwriting changed passwords |
 | `DB_POOL_MAX`, `DB_CONNECTION_TIMEOUT_MS`, `DB_IDLE_TIMEOUT_MS` | no | Render/local | Optional pool tuning |
 
-`API_BASE_URL` is a **Vercel build-time** variable. Leave it empty when Express serves both frontend and API from one origin.
+`API_BASE_URL` is a **build-time** variable. Leave it empty for same-origin `/api` requests. In Vercel production, `npm run build` uses same-origin mode and `vercel.json` rewrites `/api/*` to the Render backend, so browser cookies/CSRF remain same-origin.
 
 ## Database commands
 

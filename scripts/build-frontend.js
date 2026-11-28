@@ -7,22 +7,24 @@ const root = path.resolve(__dirname, '..');
 const source = path.join(root, 'public');
 const output = path.join(root, 'dist');
 
-// API_BASE_URL is baked into the static frontend at build time. Leave it empty
-// when the Express server serves both frontend and API from the same origin.
-const apiBase = String(process.env.API_BASE_URL || process.env.VITE_API_BASE_URL || '').trim().replace(/\/+$/, '');
+// API_BASE_URL is baked into the static frontend at build time.
+// Default is empty = same-origin requests. On Vercel production, same-origin
+// /api/* requests are proxied to the Render backend via vercel.json rewrites,
+// avoiding cross-site cookie restrictions.
+const rawApiBase = String(process.env.API_BASE_URL || process.env.VITE_API_BASE_URL || '').trim().replace(/\/+$/, '');
 const isVercelProduction = process.env.VERCEL === '1' && process.env.VERCEL_ENV === 'production';
+
+// In Vercel production, prefer same-origin proxy even if an old cross-origin
+// API_BASE_URL is still configured, unless explicitly opting into direct mode.
+const forceDirectApi = String(process.env.EVENTORA_DIRECT_API || '').toLowerCase() === 'true';
+const apiBase = (isVercelProduction && !forceDirectApi) ? '' : rawApiBase;
 
 if (apiBase && !/^https?:\/\//i.test(apiBase)) {
   console.error('API_BASE_URL must be an absolute http(s) URL, for example https://eventora-api.onrender.com');
   process.exit(1);
 }
 
-if (isVercelProduction && !apiBase) {
-  console.error('API_BASE_URL is required for Vercel production builds. Set it to the Render backend URL (e.g. https://eventora-api.onrender.com) and redeploy.');
-  process.exit(1);
-}
-
-if (isVercelProduction && /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/i.test(apiBase)) {
+if (apiBase && /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/i.test(apiBase) && isVercelProduction) {
   console.error('API_BASE_URL cannot point to localhost in Vercel production builds.');
   process.exit(1);
 }
@@ -35,6 +37,10 @@ if (apiBase) {
     console.error('API_BASE_URL could not be parsed as a URL.');
     process.exit(1);
   }
+}
+
+if (isVercelProduction && rawApiBase && !forceDirectApi) {
+  console.log('Vercel production build: using same-origin /api proxy via vercel.json rewrites (ignoring cross-origin API_BASE_URL).');
 }
 
 // Pure Node.js file operations: works on Windows, Linux and macOS without

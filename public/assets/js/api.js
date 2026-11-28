@@ -22,11 +22,8 @@ function runtimeMisconfigMessage() {
   if (typeof window === 'undefined') return '';
   const host = window.location.hostname || '';
   const isLocal = /^(localhost|127\.0\.0\.1|\[::1\])$/i.test(host);
-  if (!API_BASE && !isLocal) {
-    return 'Frontend API base URL is not configured. Set Vercel environment variable API_BASE_URL to your Render backend URL and redeploy.';
-  }
   if (API_BASE && /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/i.test(API_BASE) && !isLocal) {
-    return 'Frontend API base URL points to localhost in a deployed environment. Set API_BASE_URL to your Render backend URL.';
+    return 'Frontend API base URL points to localhost in a deployed environment. Set API_BASE_URL to your Render backend URL or use same-origin /api proxy.';
   }
   return '';
 }
@@ -71,7 +68,7 @@ function buildResponseError(url, response, body, fallback) {
 
   if (!body.isJson) {
     if (body.isHtml) {
-      message = 'Server returned an HTML page instead of JSON. Check API_BASE_URL/Vercel configuration and backend availability.';
+      message = 'Server returned an HTML page instead of JSON. Check Vercel API proxy/rewrite configuration and backend availability.';
     } else if (body.parseError) {
       message = body.parseError;
     } else if (!message || /^Request failed/.test(message)) {
