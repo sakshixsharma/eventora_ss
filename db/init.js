@@ -1,14 +1,17 @@
 /* eslint-disable no-console */
-require('dotenv').config({ path: require('path').resolve(process.cwd(), '.env') });
+const dotenv = require('dotenv');
+if (process.env.NODE_ENV !== 'production') {
+  dotenv.config({ path: require('path').resolve(process.cwd(), '.env'), override: false });
+}
 
 const fs = require('fs');
 const path = require('path');
-const { pool, validateDatabaseUrl, databaseDiagnostic } = require('../src/config/db');
+const { pool, resolveDatabaseConfig, databaseDiagnostic } = require('../src/config/db');
 
 async function init() {
-  const validation = validateDatabaseUrl(process.env.DATABASE_URL);
-  if (!validation.ok) {
-    throw new Error(`Invalid database configuration: ${validation.reason}. Set DATABASE_URL in .env.`);
+  const config = resolveDatabaseConfig();
+  if (!config.valid) {
+    throw new Error(`Invalid database configuration: ${config.reason} (source: ${config.source}). Set DATABASE_URL.`);
   }
 
   const schemaPath = path.join(__dirname, 'schema.sql');

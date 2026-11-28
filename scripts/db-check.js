@@ -1,21 +1,27 @@
 /* eslint-disable no-console */
-require('dotenv').config({ path: require('path').resolve(process.cwd(), '.env') });
+const dotenv = require('dotenv');
+if (process.env.NODE_ENV !== 'production') {
+  dotenv.config({ path: require('path').resolve(process.cwd(), '.env'), override: false });
+}
 
 const path = require('path');
-const { pool, validateDatabaseUrl, databaseDiagnostic, verifyDatabaseConnection } = require('../src/config/db');
+const { pool, resolveDatabaseConfig, databaseDiagnostic, verifyDatabaseConnection, safeConnectionDetails } = require('../src/config/db');
 
 const EXPECTED_TABLES = ['users', 'events', 'registrations', 'attendance', 'notifications', 'session'];
 
 async function main() {
-  const validation = validateDatabaseUrl(process.env.DATABASE_URL);
-  if (!validation.ok) {
-    console.error(`DATABASE_URL check failed: ${validation.reason}`);
-    console.error('Create .env from .env.example and set a valid PostgreSQL connection string.');
+  const config = resolveDatabaseConfig();
+  if (!config.valid) {
+    console.error(`DATABASE_URL check failed: ${config.reason}`);
+    console.error(`Source: ${config.source}`);
+    console.error('Set a valid PostgreSQL connection string (Render: DATABASE_URL in environment).');
     process.exitCode = 1;
     return;
   }
 
+  const details = safeConnectionDetails();
   console.log(`Configuration: ${databaseDiagnostic()}`);
+  console.log(`Details: host=${details.host} port=${details.port} db=${details.database} ssl=${details.sslEnabled ? details.sslMode : 'disabled'} source=${details.source}`);
   await verifyDatabaseConnection();
   console.log('Connection: OK');
 

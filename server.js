@@ -8,10 +8,14 @@ const cookieParser = require('cookie-parser');
 const rateLimit = require('express-rate-limit');
 const dotenv = require('dotenv');
 
-dotenv.config({ path: path.resolve(process.cwd(), '.env') });
+// In production, platform environment variables are authoritative (e.g. Render).
+// Load .env only for local/dev workflows, and never override existing env vars.
+if (process.env.NODE_ENV !== 'production') {
+  dotenv.config({ path: path.resolve(process.cwd(), '.env'), override: false });
+}
 
 const { isProd, cookieSecure, cookieSameSite } = require('./src/config/security');
-const { pool, databaseDiagnostic, verifyDatabaseConnection } = require('./src/config/db');
+const { pool, databaseDiagnostic, verifyDatabaseConnection, safeConnectionDetails } = require('./src/config/db');
 const { requireAuth, requireRole } = require('./src/middleware/auth');
 const { cors } = require('./src/middleware/cors');
 const { doubleCsrfProtection, csrfTokenRoute } = require('./src/middleware/csrf');
@@ -23,7 +27,11 @@ const SESSION_SECRET = process.env.SESSION_SECRET;
 function validateStartupConfig() {
   const problems = [];
   if (isProd && !SESSION_SECRET) problems.push('SESSION_SECRET is required in production');
-  if (isProd && !process.env.DATABASE_URL) problems.push('DATABASE_URL is required in production');
+  if (isProd) {
+    const db = safeConnectionDetails();
+    if (!db.present) problems.push('DATABASE_URL is required in production');
+    else if (!db.valid) problems.push(`DATABASE_URL is invalid: ${db.reason || 'invalid format'}`);
+  }
   if (problems.length) {
     console.error('Startup configuration error:');
     for (const problem of problems) console.error(`  - ${problem}`);

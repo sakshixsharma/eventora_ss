@@ -1,7 +1,11 @@
 /* eslint-disable no-console */
 const crypto = require('crypto');
 const bcrypt = require('bcrypt');
-const { pool, validateDatabaseUrl } = require('../src/config/db');
+const dotenv = require('dotenv');
+if (process.env.NODE_ENV !== 'production') {
+  dotenv.config({ path: require('path').resolve(process.cwd(), '.env'), override: false });
+}
+const { pool, resolveDatabaseConfig } = require('../src/config/db');
 
 const day = 86400000;
 
@@ -14,9 +18,9 @@ function codeFor(id) {
 }
 
 async function seed() {
-  const validation = validateDatabaseUrl(process.env.DATABASE_URL);
-  if (!validation.ok) {
-    throw new Error(`Invalid database configuration: ${validation.reason}. Set DATABASE_URL in .env.`);
+  const config = resolveDatabaseConfig();
+  if (!config.valid) {
+    throw new Error(`Invalid database configuration: ${config.reason} (source: ${config.source}). Set DATABASE_URL.`);
   }
 
   const seedPassword = process.env.SEED_PASSWORD;

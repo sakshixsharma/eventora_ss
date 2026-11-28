@@ -118,21 +118,21 @@ The Express server can also serve the frontend directly (same-origin), which is 
 npm run db:init    # CREATE TABLE IF NOT EXISTS + idempotent ALTERs; never drops tables
 npm run db:seed    # Inserts missing demo users/events; never rewrites existing passwords
 npm run db:check   # Validates DATABASE_URL, tests a query and checks all expected tables
-npm run db:check   # Prints only a redacted connection description, never credentials
 ```
 
-If `DATABASE_URL` is malformed, the app reports the exact problem (missing scheme, host or database name) without printing the password.
+`db:check` and startup logs report only safe connection details (host, port, database, SSL mode, config source, error code). They never print passwords, full connection URLs, or secrets. If `DATABASE_URL` is malformed, the app reports the exact problem (missing scheme, host, port, or database name).
 
 ## Testing
 
 ```bash
-npm test           # Full HTTP end-to-end smoke suite
+npm run test:unit  # DB config parsing, env precedence, SSL/redaction checks
+npm test           # Unit tests + full HTTP end-to-end smoke suite
 npm run test:race  # Last-seat race check against a running server
 npm run build      # Build the static frontend into dist/ and verify it
 npm run build:verify  # Re-check an existing dist/ without rebuilding
 ```
 
-`npm test` starts the real server in production mode. It uses `DATABASE_URL` when reachable; otherwise set `EVENTORA_USE_PGMEM=1` to use the in-memory PostgreSQL-compatible shim. The shim is for CI only — always verify against real PostgreSQL before release.
+`npm test` starts with DB config unit tests, then runs the real server in production mode. It uses `DATABASE_URL` when reachable; otherwise set `EVENTORA_USE_PGMEM=1` to use the in-memory PostgreSQL-compatible shim. The shim is for CI only — always verify against real PostgreSQL before release.
 
 The build is pure Node.js (`fs.cpSync` with an explicit filter), so it behaves identically on Windows and Linux. It copies only frontend files from `public/` and automatically excludes `uploads/`, `.env*`, keys, certificates, database files, logs and `node_modules`. It fails loudly if `dist/index.html`, the generated API config, or any page's config script is missing.
 
@@ -208,8 +208,8 @@ git push origin main
 ## Troubleshooting
 
 - **Vercel 404:** confirm Root Directory is `.` and Output Directory is `dist`; ensure `npm run build` succeeded and `dist/index.html` exists.
-- **Render 503 on `/health`:** database is unreachable. Run `npm run db:check` against the same `DATABASE_URL`; check host, port, database name and SSL mode.
-- **`DATABASE_URL is not a valid URL`:** use `postgresql://user:password@host:5432/dbname`; special characters in the password must be URL-encoded.
+- **Render 503 on `/health`:** database is unreachable. Run `npm run db:check` against the same `DATABASE_URL`; check host, port, database name and SSL mode. Startup logs now include the safe host/port/db, SSL mode, config source, and error code (no secrets).
+- **`DATABASE_URL is not a valid URL`:** use `postgresql://user:password@host:5432/dbname`; special characters in the password must be URL-encoded. In production, `.env` is not loaded and Render environment variables are authoritative.
 - **Login works locally but not from Vercel:** set `API_BASE_URL` on Vercel, `CLIENT_ORIGIN` on Render, `COOKIE_SAMESITE=none` and `COOKIE_SECURE=true`; redeploy both.
 - **CSRF 403:** the frontend must fetch `/api/csrf-token` and send `x-csrf-token` on POST/PUT/DELETE. Clear browser cookies and retry.
 - **Missing tables:** run `npm run db:init`. It is safe to re-run and does not delete data.

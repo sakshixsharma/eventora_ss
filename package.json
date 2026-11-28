@@ -13,7 +13,8 @@
     "db:init": "node db/init.js",
     "db:seed": "node db/seed.js",
     "db:check": "node scripts/db-check.js",
-    "test": "node tests/e2e-smoke.js",
+    "test": "node tests/db-config.test.js && node tests/e2e-smoke.js",
+    "test:unit": "node tests/db-config.test.js",
     "test:e2e": "node tests/e2e-smoke.js",
     "test:race": "node tests/race-last-seat.js"
   },
