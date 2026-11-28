@@ -8,11 +8,77 @@ const { isUniqueViolation } = require('../utils/codes');
 
 const router = express.Router();
 
-const USER_SELECT = 'id, name, email, role, department, roll_number, phone, is_active, created_at';
+const USER_COLUMNS = ['name', 'email', 'role', 'department', 'roll_number', 'phone', 'is_active', 'created_at'];
+const USER_ID_CANDIDATES = ['id', 'user_id', 'uid', 'user_uuid', 'uuid'];
 
-function safeUser(row) {
+let userIdColumnPromise = null;
+
+function quoteIdent(name) {
+  // Only allow simple SQL identifiers we control/detect.
+  if (!/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(name)) {
+    throw new Error('Unsafe SQL identifier');
+  }
+  return `"${name}"`;
+}
+
+async function detectUserIdColumn() {
+  // Resolve actual users-table primary key/id column from live schema.
+  const pkResult = await pool.query(
+    `SELECT kcu.column_name
+     FROM information_schema.table_constraints tc
+     JOIN information_schema.key_column_usage kcu
+       ON tc.constraint_name = kcu.constraint_name
+      AND tc.table_schema = kcu.table_schema
+     WHERE tc.table_schema = 'public'
+       AND tc.table_name = 'users'
+       AND tc.constraint_type = 'PRIMARY KEY'
+     ORDER BY kcu.ordinal_position
+     LIMIT 1`
+  );
+  const pk = pkResult.rows[0] && pkResult.rows[0].column_name;
+  if (pk && USER_ID_CANDIDATES.includes(pk)) return pk;
+
+  const colsResult = await pool.query(
+    `SELECT column_name
+     FROM information_schema.columns
+     WHERE table_schema = 'public' AND table_name = 'users'`
+  );
+  const cols = new Set(colsResult.rows.map((r) => r.column_name));
+  for (const candidate of USER_ID_CANDIDATES) {
+    if (cols.has(candidate)) return candidate;
+  }
+  // Fall back to id to preserve error behavior; caller logs safely.
+  return 'id';
+}
+
+async function getUserIdColumn() {
+  if (!userIdColumnPromise) {
+    userIdColumnPromise = detectUserIdColumn().catch((err) => {
+      userIdColumnPromise = null; // allow retry on transient DB failure
+      throw err;
+    });
+  }
+  return userIdColumnPromise;
+}
+
+async function userSelectSql() {
+  const idCol = await getUserIdColumn();
+  const cols = [quoteIdent(idCol), ...USER_COLUMNS.map(quoteIdent)];
+  return { idCol, select: cols.join(', ') };
+}
+
+function rowUserId(row, idCol) {
+  if (!row) return undefined;
+  if (idCol && row[idCol] !== undefined) return row[idCol];
+  for (const c of USER_ID_CANDIDATES) {
+    if (row[c] !== undefined) return row[c];
+  }
+  return undefined;
+}
+
+function safeUser(row, idCol) {
   if (!row) return null;
-  const id = Number(row.id);
+  const id = Number(rowUserId(row, idCol));
   const role = typeof row.role === 'string' ? row.role.trim().toLowerCase() : '';
   const email = typeof row.email === 'string' ? row.email.trim().toLowerCase() : '';
   const name = typeof row.name === 'string' ? row.name.trim() : '';
@@ -45,20 +111,21 @@ router.post(
     try {
       const { name, password, department, roll_number, phone } = req.body;
       const email = typeof req.body.email === 'string' ? req.body.email.trim().toLowerCase() : req.body.email;
-      const existing = await pool.query('SELECT id FROM users WHERE LOWER(email) = LOWER($1)', [email]);
+      const { idCol, select } = await userSelectSql();
+      const existing = await pool.query(`SELECT ${quoteIdent(idCol)} FROM users WHERE LOWER(email) = LOWER($1)`, [email]);
       if (existing.rowCount) return res.status(409).json({ error: 'Email already registered' });
       if (roll_number) {
-        const roll = await pool.query('SELECT id FROM users WHERE roll_number = $1', [roll_number]);
+        const roll = await pool.query(`SELECT ${quoteIdent(idCol)} FROM users WHERE roll_number = $1`, [roll_number]);
         if (roll.rowCount) return res.status(409).json({ error: 'Roll number already registered' });
       }
       const passwordHash = await bcrypt.hash(password, 12);
       const result = await pool.query(
         `INSERT INTO users (name, email, password_hash, role, department, roll_number, phone)
          VALUES ($1,$2,$3,'student',$4,$5,$6)
-         RETURNING ${USER_SELECT}`,
+         RETURNING ${select}`,
         [name, email, passwordHash, department || null, roll_number || null, phone || null]
       );
-      const user = safeUser(result.rows[0]);
+      const user = safeUser(result.rows[0], idCol);
       if (!user) {
         console.error('Register failed: inserted user row missing required fields');
         return res.status(500).json({ error: 'Registration failed' });
@@ -90,9 +157,10 @@ router.post(
     const redactedEmail = typeof email === 'string' ? email.replace(/(^.).*(@.*$)/, '$1***$2') : 'invalid';
     try {
       const { password } = req.body;
+      const { idCol, select } = await userSelectSql();
       // Case-insensitive lookup handles legacy/mixed-case stored emails safely.
       const result = await pool.query(
-        `SELECT ${USER_SELECT}, password_hash
+        `SELECT ${select}, password_hash
          FROM users
          WHERE LOWER(email) = LOWER($1)
          LIMIT 1`,
@@ -105,28 +173,29 @@ router.post(
         console.warn(`Login rejected: user_not_found email=${redactedEmail}`);
         return res.status(401).json({ error: 'Invalid credentials' });
       }
+      const userIdForLog = rowUserId(user, idCol);
       if (!user.is_active) {
-        console.warn(`Login rejected: inactive user_id=${user.id} role=${user.role}`);
+        console.warn(`Login rejected: inactive user_id=${userIdForLog} role=${user.role}`);
         return res.status(401).json({ error: 'Invalid credentials' });
       }
       if (typeof user.password_hash !== 'string' || user.password_hash.length < 20) {
-        console.warn(`Login rejected: invalid_password_hash user_id=${user.id} role=${user.role}`);
+        console.warn(`Login rejected: invalid_password_hash user_id=${userIdForLog} role=${user.role}`);
         return res.status(401).json({ error: 'Invalid credentials' });
       }
       let ok = false;
       try {
         ok = await bcrypt.compare(password, user.password_hash);
       } catch (err) {
-        console.warn(`Login rejected: password_compare_error user_id=${user.id} role=${user.role} code=${err && err.code ? err.code : 'unknown'}`);
+        console.warn(`Login rejected: password_compare_error user_id=${userIdForLog} role=${user.role} code=${err && err.code ? err.code : 'unknown'}`);
         return res.status(401).json({ error: 'Invalid credentials' });
       }
       if (!ok) {
-        console.warn(`Login rejected: password_mismatch user_id=${user.id} role=${user.role}`);
+        console.warn(`Login rejected: password_mismatch user_id=${userIdForLog} role=${user.role}`);
         return res.status(401).json({ error: 'Invalid credentials' });
       }
-      const safe = safeUser(user);
+      const safe = safeUser(user, idCol);
       if (!safe) {
-        console.error('Login failed: user row missing required fields', { user_id: user.id });
+        console.error('Login failed: user row missing required fields', { user_id: userIdForLog });
         return res.status(500).json({ error: 'Authentication failed' });
       }
       if (!req.session) {
@@ -177,7 +246,8 @@ router.get('/me', requireAuth, async (req, res, next) => {
       return res.status(401).json({ error: 'Authentication required' });
     }
 
-    const result = await pool.query(`SELECT ${USER_SELECT} FROM users WHERE id = $1`, [sessionUserId]);
+    const { idCol, select } = await userSelectSql();
+    const result = await pool.query(`SELECT ${select} FROM users WHERE ${quoteIdent(idCol)} = $1`, [sessionUserId]);
     if (!result.rowCount) {
       console.warn(`Auth /me rejected: session user missing user_id=${sessionUserId}`);
       if (req.session) {
@@ -186,7 +256,7 @@ router.get('/me', requireAuth, async (req, res, next) => {
       return res.status(401).json({ error: 'Authentication required' });
     }
 
-    const safe = safeUser(result.rows[0]);
+    const safe = safeUser(result.rows[0], idCol);
     if (!safe || !safe.is_active) {
       console.warn(`Auth /me rejected: inactive/invalid user_id=${sessionUserId}`);
       if (req.session) {
