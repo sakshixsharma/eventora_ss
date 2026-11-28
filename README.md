@@ -128,10 +128,13 @@ If `DATABASE_URL` is malformed, the app reports the exact problem (missing schem
 ```bash
 npm test           # Full HTTP end-to-end smoke suite
 npm run test:race  # Last-seat race check against a running server
-npm run build      # Build the static frontend into dist/
+npm run build      # Build the static frontend into dist/ and verify it
+npm run build:verify  # Re-check an existing dist/ without rebuilding
 ```
 
 `npm test` starts the real server in production mode. It uses `DATABASE_URL` when reachable; otherwise set `EVENTORA_USE_PGMEM=1` to use the in-memory PostgreSQL-compatible shim. The shim is for CI only — always verify against real PostgreSQL before release.
+
+The build is pure Node.js (`fs.cpSync` with an explicit filter), so it behaves identically on Windows and Linux. It copies only frontend files from `public/` and automatically excludes `uploads/`, `.env*`, keys, certificates, database files, logs and `node_modules`. It fails loudly if `dist/index.html`, the generated API config, or any page's config script is missing.
 
 ## Render deployment (API + database)
 
@@ -173,6 +176,14 @@ npm run build      # Build the static frontend into dist/
 6. Back in Render, make sure `CLIENT_ORIGIN` equals your Vercel URL exactly (no trailing slash), so cookies and CORS work.
 
 Do not point Vercel at the Express server: Vercel is only hosting static files here.
+
+If Vercel reports `npm error Missing script: "build"`, it is running npm in a directory whose `package.json` has no `build` script. The usual causes are:
+
+- **Root Directory** set to `eventora-repo` (the old nested checkout) instead of `.`
+- the Vercel project importing the separate `sakshixsharma/eventora` repository instead of `sakshixsharma/eventora_ss`
+- a deployment pinned to an older commit (for example `backup-remote-main`) that predates the `build` script
+
+Check the commit SHA shown in the Vercel build log and confirm it equals the SHA from `git rev-parse main`. Then trigger a fresh deployment from `main` after fixing the Root Directory/branch.
 
 ## Authentication and security notes
 

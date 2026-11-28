@@ -1,6 +1,7 @@
 /* eslint-disable no-console */
 const fs = require('fs');
 const path = require('path');
+const { verify } = require('./verify-build');
 
 const root = path.resolve(__dirname, '..');
 const source = path.join(root, 'public');
@@ -25,8 +26,23 @@ if (apiBase) {
   }
 }
 
+// Pure Node.js file operations: works on Windows, Linux and macOS without
+// shell-specific commands such as cp, xcopy or robocopy.
+const FORBIDDEN_DIRS = new Set(['node_modules', '.git', 'uploads']);
+const FORBIDDEN_BASENAME = /^\.env($|\.)|^\.git$|^(cookies.*\.txt|login\.json)$/i;
+const FORBIDDEN_EXTENSION = /\.(pem|key|p12|pfx|db|sqlite3?|log|sql|bak|backup)$/i;
+
+function copyFilter(src) {
+  const relative = path.relative(source, src);
+  if (!relative) return true; // never filter the source root itself
+  if (relative.split(path.sep).some((segment) => FORBIDDEN_DIRS.has(segment))) return false;
+  const base = path.basename(src);
+  if (FORBIDDEN_BASENAME.test(base) || FORBIDDEN_EXTENSION.test(base)) return false;
+  return true;
+}
+
 fs.rmSync(output, { recursive: true, force: true });
-fs.cpSync(source, output, { recursive: true });
+fs.cpSync(source, output, { recursive: true, filter: copyFilter });
 
 const configFile = path.join(output, 'assets', 'js', 'config.js');
 fs.writeFileSync(
@@ -57,7 +73,7 @@ function htmlFiles(dir) {
   return fs.readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
     const full = path.join(dir, entry.name);
     if (entry.isDirectory()) return htmlFiles(full);
-    return entry.name.endsWith('.html') ? [full] : [];
+    return entry.name.toLowerCase().endsWith('.html') ? [full] : [];
   });
 }
 
@@ -68,4 +84,8 @@ for (const file of htmlFiles(output)) {
   fs.writeFileSync(file, html, 'utf8');
 }
 
-console.log(`Frontend built to dist/ (API base: ${apiBase || 'same origin'})`);
+const stats = verify();
+console.log(
+  `Frontend built to dist/ (API base: ${apiBase || 'same origin'}) — ` +
+    `${stats.files} files, ${stats.pages} HTML pages, entry ${stats.entry}.`
+);
