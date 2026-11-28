@@ -10,9 +10,20 @@ const output = path.join(root, 'dist');
 // API_BASE_URL is baked into the static frontend at build time. Leave it empty
 // when the Express server serves both frontend and API from the same origin.
 const apiBase = String(process.env.API_BASE_URL || process.env.VITE_API_BASE_URL || '').trim().replace(/\/+$/, '');
+const isVercelProduction = process.env.VERCEL === '1' && process.env.VERCEL_ENV === 'production';
 
 if (apiBase && !/^https?:\/\//i.test(apiBase)) {
   console.error('API_BASE_URL must be an absolute http(s) URL, for example https://eventora-api.onrender.com');
+  process.exit(1);
+}
+
+if (isVercelProduction && !apiBase) {
+  console.error('API_BASE_URL is required for Vercel production builds. Set it to the Render backend URL (e.g. https://eventora-api.onrender.com) and redeploy.');
+  process.exit(1);
+}
+
+if (isVercelProduction && /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/i.test(apiBase)) {
+  console.error('API_BASE_URL cannot point to localhost in Vercel production builds.');
   process.exit(1);
 }
 

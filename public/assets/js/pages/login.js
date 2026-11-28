@@ -10,6 +10,16 @@ function dashboardFor(role) {
   return '/student/dashboard.html';
 }
 
+function formatLoginError(err) {
+  const d = err && err.diagnostic;
+  const details = d
+    ? ` (request: ${d.url}; status: ${d.status}; content-type: ${d.contentType || 'unknown'}; ${d.json ? 'json' : d.html ? 'html' : 'non-json'})`
+    : '';
+  const msg = err && err.message ? err.message : 'Login failed. Please try again.';
+  // Do not expose secrets/stack traces; diagnostic contains only safe metadata.
+  return `${msg}${details}`;
+}
+
 form.addEventListener('submit', async (event) => {
   event.preventDefault();
   setAlert(alertBox, '');
@@ -24,7 +34,9 @@ form.addEventListener('submit', async (event) => {
     showToast(`Welcome, ${data.user.name}`, 'success');
     window.location.href = dashboardFor(data.user.role);
   } catch (err) {
-    setAlert(alertBox, err.message || 'Invalid email or password', 'error');
+    // Safe console diagnostic for debugging deployed config issues.
+    if (err && err.diagnostic) console.warn('Login request diagnostic:', err.diagnostic);
+    setAlert(alertBox, formatLoginError(err), 'error');
     button.disabled = false;
   }
 });
