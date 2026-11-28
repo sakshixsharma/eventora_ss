@@ -157,26 +157,38 @@ router.get('/me', requireAuth, async (req, res, next) => {
     const sessionUserId = Number(sessionUser && sessionUser.id);
     if (!Number.isInteger(sessionUserId) || sessionUserId <= 0) {
       console.warn('Auth /me rejected: invalid session user id');
-      return req.session.destroy(() => res.status(401).json({ error: 'Authentication required' }));
+      if (req.session) {
+        return req.session.destroy(() => res.status(401).json({ error: 'Authentication required' }));
+      }
+      return res.status(401).json({ error: 'Authentication required' });
     }
 
     const result = await pool.query(`SELECT ${USER_SELECT} FROM users WHERE id = $1`, [sessionUserId]);
     if (!result.rowCount) {
       console.warn(`Auth /me rejected: session user missing user_id=${sessionUserId}`);
-      return req.session.destroy(() => res.status(401).json({ error: 'Authentication required' }));
+      if (req.session) {
+        return req.session.destroy(() => res.status(401).json({ error: 'Authentication required' }));
+      }
+      return res.status(401).json({ error: 'Authentication required' });
     }
 
     const safe = safeUser(result.rows[0]);
     if (!safe || !safe.is_active) {
       console.warn(`Auth /me rejected: inactive/invalid user_id=${sessionUserId}`);
-      return req.session.destroy(() => res.status(401).json({ error: 'Authentication required' }));
+      if (req.session) {
+        return req.session.destroy(() => res.status(401).json({ error: 'Authentication required' }));
+      }
+      return res.status(401).json({ error: 'Authentication required' });
     }
 
     // Keep session identity fresh for role/name changes without exposing secrets.
     req.session.user = { id: safe.id, role: safe.role, email: safe.email, name: safe.name };
     return res.json({ user: safe });
   } catch (err) {
-    console.error('Auth /me failed:', err && err.code ? err.code : err.message);
+    const code = err && err.code ? err.code : 'unknown';
+    const name = err && err.name ? err.name : 'Error';
+    console.error(`Auth /me failed: code=${code} name=${name} message=${err && err.message ? err.message : 'unknown'}`);
+    if (err && err.stack) console.error(err.stack);
     return res.status(500).json({ error: 'Unable to load authenticated user' });
   }
 });
