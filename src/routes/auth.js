@@ -86,8 +86,9 @@ router.post(
   ],
   handleValidation,
   async (req, res, next) => {
+    const email = typeof req.body.email === 'string' ? req.body.email.trim().toLowerCase() : req.body.email;
+    const redactedEmail = typeof email === 'string' ? email.replace(/(^.).*(@.*$)/, '$1***$2') : 'invalid';
     try {
-      const email = typeof req.body.email === 'string' ? req.body.email.trim().toLowerCase() : req.body.email;
       const { password } = req.body;
       // Case-insensitive lookup handles legacy/mixed-case stored emails safely.
       const result = await pool.query(
@@ -100,7 +101,6 @@ router.post(
       const user = result.rows[0];
 
       // Safe server-side diagnostics for ops logs; never log passwords or hashes.
-      const redactedEmail = typeof email === 'string' ? email.replace(/(^.).*(@.*$)/, '$1***$2') : 'invalid';
       if (!user) {
         console.warn(`Login rejected: user_not_found email=${redactedEmail}`);
         return res.status(401).json({ error: 'Invalid credentials' });
@@ -117,7 +117,7 @@ router.post(
       try {
         ok = await bcrypt.compare(password, user.password_hash);
       } catch (err) {
-        console.warn(`Login rejected: password_compare_error user_id=${user.id} role=${user.role}`);
+        console.warn(`Login rejected: password_compare_error user_id=${user.id} role=${user.role} code=${err && err.code ? err.code : 'unknown'}`);
         return res.status(401).json({ error: 'Invalid credentials' });
       }
       if (!ok) {
@@ -129,16 +129,30 @@ router.post(
         console.error('Login failed: user row missing required fields', { user_id: user.id });
         return res.status(500).json({ error: 'Authentication failed' });
       }
-      req.session.regenerate((err) => {
-        if (err) return next(err);
+      if (!req.session) {
+        console.error('Login failed: session unavailable');
+        return res.status(500).json({ error: 'Authentication failed' });
+      }
+      return req.session.regenerate((regenErr) => {
+        if (regenErr) {
+          console.error(`Login failed: session_regenerate code=${regenErr.code || 'unknown'} name=${regenErr.name || 'Error'} message=${regenErr.message || 'unknown'}`);
+          if (regenErr.stack) console.error(regenErr.stack);
+          return res.status(500).json({ error: 'Authentication failed' });
+        }
         req.session.user = { id: safe.id, role: safe.role, email: safe.email, name: safe.name };
-        req.session.save((saveErr) => {
-          if (saveErr) return next(saveErr);
+        return req.session.save((saveErr) => {
+          if (saveErr) {
+            console.error(`Login failed: session_save code=${saveErr.code || 'unknown'} name=${saveErr.name || 'Error'} message=${saveErr.message || 'unknown'}`);
+            if (saveErr.stack) console.error(saveErr.stack);
+            return res.status(500).json({ error: 'Authentication failed' });
+          }
           return res.json({ user: safe });
         });
       });
     } catch (err) {
-      return next(err);
+      console.error(`Login failed: unhandled code=${err && err.code ? err.code : 'unknown'} name=${err && err.name ? err.name : 'Error'} message=${err && err.message ? err.message : 'unknown'} email=${redactedEmail}`);
+      if (err && err.stack) console.error(err.stack);
+      return res.status(500).json({ error: 'Authentication failed' });
     }
   }
 );

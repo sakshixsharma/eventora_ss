@@ -91,7 +91,13 @@ const sessionCookie = {
 };
 
 app.use(session({
-  store: new PgSession({ pool, tableName: 'session', createTableIfMissing: false }),
+  store: new PgSession({
+    pool,
+    tableName: 'session',
+    createTableIfMissing: false,
+    // Avoid failing requests during transient idle cleanup errors.
+    pruneSessionInterval: false,
+  }),
   name: 'eventora.sid',
   secret: SESSION_SECRET || 'dev-session-secret-change-me',
   resave: false,
