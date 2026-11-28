@@ -10,3 +10,4 @@ login.json
 # uploads - keep directory marker
 public/uploads/*
 !public/uploads/.gitkeep
+eventora-repo/
