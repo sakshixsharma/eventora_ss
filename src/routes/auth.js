@@ -5,6 +5,8 @@ const { pool } = require('../config/db');
 const { requireAuth } = require('../middleware/auth');
 const { handleValidation } = require('../utils/validate');
 const { isUniqueViolation } = require('../utils/codes');
+const { issueCsrfToken, ensureCsrfSid } = require('../middleware/csrf');
+const { isProd } = require('../config/security');
 
 const router = express.Router();
 
@@ -44,11 +46,15 @@ async function detectUserIdColumn() {
      WHERE table_schema = 'public' AND table_name = 'users'`
   );
   const cols = new Set(colsResult.rows.map((r) => r.column_name));
-  for (const candidate of USER_ID_CANDIDATES) {
-    if (cols.has(candidate)) return candidate;
+  const found = USER_ID_CANDIDATES.filter((c) => cols.has(c));
+  if (found.length === 1) return found[0];
+  if (found.length > 1) {
+    throw new Error('Ambiguous users primary key column');
   }
-  // Fall back to id to preserve error behavior; caller logs safely.
-  return 'id';
+  if (pk) {
+    throw new Error('Unsupported users primary key column');
+  }
+  throw new Error('Users primary key column not found');
 }
 
 async function getUserIdColumn() {
@@ -133,9 +139,15 @@ router.post(
       req.session.regenerate((err) => {
         if (err) return next(err);
         req.session.user = { id: user.id, role: user.role, email: user.email, name: user.name };
+        ensureCsrfSid(req);
         req.session.save((saveErr) => {
           if (saveErr) return next(saveErr);
-          return res.status(201).json({ user });
+          try {
+            const csrfToken = issueCsrfToken(req, res, true);
+            return res.status(201).json({ user, csrfToken });
+          } catch (csrfErr) {
+            return next(csrfErr);
+          }
         });
       });
     } catch (err) {
@@ -209,13 +221,22 @@ router.post(
           return res.status(500).json({ error: 'Authentication failed' });
         }
         req.session.user = { id: safe.id, role: safe.role, email: safe.email, name: safe.name };
+        ensureCsrfSid(req);
         return req.session.save((saveErr) => {
           if (saveErr) {
             console.error(`Login failed: session_save code=${saveErr.code || 'unknown'} name=${saveErr.name || 'Error'} message=${saveErr.message || 'unknown'}`);
             if (saveErr.stack) console.error(saveErr.stack);
             return res.status(500).json({ error: 'Authentication failed' });
           }
-          return res.json({ user: safe });
+          try {
+            // Rotate CSRF token after session regeneration to keep it bound to current session.
+            const csrfToken = issueCsrfToken(req, res, true);
+            return res.json({ user: safe, csrfToken });
+          } catch (csrfErr) {
+            console.error(`Login failed: csrf_rotate code=${csrfErr.code || 'unknown'} name=${csrfErr.name || 'Error'} message=${csrfErr.message || 'unknown'}`);
+            if (csrfErr.stack) console.error(csrfErr.stack);
+            return res.status(500).json({ error: 'Authentication failed' });
+          }
         });
       });
     } catch (err) {
@@ -227,9 +248,18 @@ router.post(
 );
 
 router.post('/logout', (req, res, next) => {
+  if (!req.session) {
+    res.clearCookie('eventora.sid');
+    return res.json({ ok: true });
+  }
   req.session.destroy((err) => {
     if (err) return next(err);
-    res.clearCookie('eventora.sid');
+    const secure = isProd ? '; Secure' : '';
+    const sameSite = isProd ? 'None' : 'Lax';
+    res.setHeader('Set-Cookie', [
+      `eventora.sid=; Path=/; Max-Age=0; HttpOnly; SameSite=${sameSite}${secure}`,
+      `eventora.x-csrf-token=; Path=/; Max-Age=0; SameSite=${sameSite}${secure}`,
+    ]);
     return res.json({ ok: true });
   });
 });
