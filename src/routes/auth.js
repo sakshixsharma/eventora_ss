@@ -77,9 +77,22 @@ router.post(
       const { email, password } = req.body;
       const result = await pool.query('SELECT * FROM users WHERE email = $1', [email]);
       const user = result.rows[0];
-      if (!user || !user.is_active) return res.status(401).json({ error: 'Invalid credentials' });
+
+      // Safe server-side diagnostics for ops logs; never log passwords or hashes.
+      const redactedEmail = typeof email === 'string' ? email.replace(/(^.).*(@.*$)/, '$1***$2') : 'invalid';
+      if (!user) {
+        console.warn(`Login rejected: user_not_found email=${redactedEmail}`);
+        return res.status(401).json({ error: 'Invalid credentials' });
+      }
+      if (!user.is_active) {
+        console.warn(`Login rejected: inactive user_id=${user.id} role=${user.role}`);
+        return res.status(401).json({ error: 'Invalid credentials' });
+      }
       const ok = await bcrypt.compare(password, user.password_hash);
-      if (!ok) return res.status(401).json({ error: 'Invalid credentials' });
+      if (!ok) {
+        console.warn(`Login rejected: password_mismatch user_id=${user.id} role=${user.role}`);
+        return res.status(401).json({ error: 'Invalid credentials' });
+      }
       const safe = safeUser(user);
       req.session.regenerate((err) => {
         if (err) return next(err);
