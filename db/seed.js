@@ -53,13 +53,46 @@ async function seed() {
   ];
 
   for (const e of events) {
-    await pool.query(
-      `INSERT INTO events (title, description, venue, category, starts_at, ends_at, capacity, organizer_id, status)
-       SELECT $1,$2,$3,$4,$5,$6,$7,$8,$9
-       WHERE NOT EXISTS (SELECT 1 FROM events WHERE title = $1)`,
-      [e.title, e.description, e.venue, e.category, e.starts_at, e.ends_at, e.capacity, organizerId, e.status]
-    );
-  }
+  await pool.query(
+    `INSERT INTO events (
+        title,
+        description,
+        venue,
+        category,
+        starts_at,
+        ends_at,
+        capacity,
+        organizer_id,
+        status
+     )
+     SELECT
+        $1::text,
+        $2::text,
+        $3::text,
+        $4::text,
+        $5::timestamptz,
+        $6::timestamptz,
+        $7::integer,
+        $8::integer,
+        $9::text
+     WHERE NOT EXISTS (
+        SELECT 1
+        FROM events
+        WHERE title = $1::text
+     )`,
+    [
+      e.title,
+      e.description,
+      e.venue,
+      e.category,
+      e.starts_at,
+      e.ends_at,
+      e.capacity,
+      organizerId,
+      e.status
+    ]
+  );
+}
 
   console.log('Seed complete.');
 }
