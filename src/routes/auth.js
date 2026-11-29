@@ -7,6 +7,13 @@ const { handleValidation } = require('../utils/validate');
 const { isUniqueViolation } = require('../utils/codes');
 const { issueCsrfToken, ensureCsrfSid } = require('../middleware/csrf');
 const { isProd } = require('../config/security');
+const {
+  logStageError,
+  markStage,
+  safeErrorCode,
+  safeErrorCategory,
+  stageError,
+} = require('../utils/safe-diagnostics');
 
 const router = express.Router();
 
@@ -23,54 +30,72 @@ function quoteIdent(name) {
 }
 
 async function detectUserSchema() {
-  const colsResult = await pool.query(
-    `SELECT column_name
-     FROM information_schema.columns
-     WHERE table_schema = 'public' AND table_name = 'users'`
-  );
+  let colsResult;
+  try {
+    colsResult = await pool.query(
+      `SELECT column_name
+       FROM information_schema.columns
+       WHERE table_schema = 'public' AND table_name = 'users'`
+    );
+  } catch (err) {
+    throw markStage(err, 'schema.columns');
+  }
   const available = new Set(colsResult.rows.map((r) => r.column_name).filter(Boolean));
   if (available.size === 0) {
-    throw new Error('Users table not found');
+    throw stageError('schema.columns', 'USERS_TABLE_NOT_FOUND', 'Users table not found');
   }
 
-  const pkResult = await pool.query(
-    `SELECT kcu.column_name
-     FROM information_schema.table_constraints tc
-     JOIN information_schema.key_column_usage kcu
-       ON tc.constraint_name = kcu.constraint_name
-      AND tc.table_schema = kcu.table_schema
-     WHERE tc.table_schema = 'public'
-       AND tc.table_name = 'users'
-       AND tc.constraint_type = 'PRIMARY KEY'
-     ORDER BY kcu.ordinal_position`
-  );
+  let pkResult;
+  try {
+    pkResult = await pool.query(
+      `SELECT kcu.column_name
+       FROM information_schema.table_constraints tc
+       JOIN information_schema.key_column_usage kcu
+         ON tc.constraint_name = kcu.constraint_name
+        AND tc.table_schema = kcu.table_schema
+        AND tc.table_name = kcu.table_name
+       WHERE tc.table_schema = 'public'
+         AND tc.table_name = 'users'
+         AND tc.constraint_type = 'PRIMARY KEY'
+       ORDER BY kcu.ordinal_position`
+    );
+  } catch (err) {
+    throw markStage(err, 'schema.primary_key');
+  }
   const pks = pkResult.rows.map((r) => r.column_name).filter(Boolean);
   let idCol = null;
   if (pks.length === 1) {
     idCol = pks[0];
   } else if (pks.length > 1) {
-    throw new Error('Ambiguous users primary key');
+    throw stageError('schema.primary_key', 'AMBIGUOUS_PRIMARY_KEY', 'Ambiguous users primary key');
   } else {
     // Metadata PK not found (can happen in limited test DBs); fall back to a single supported candidate.
     const candidates = ['id', 'user_id', 'uid', 'user_uuid', 'uuid'].filter((c) => available.has(c));
     if (candidates.length === 1) idCol = candidates[0];
-    else if (candidates.length > 1) throw new Error('Ambiguous users primary key column');
-    else throw new Error('Users primary key not found');
+    else if (candidates.length > 1) {
+      throw stageError('schema.primary_key', 'AMBIGUOUS_PRIMARY_KEY_COLUMN', 'Ambiguous users primary key column');
+    } else {
+      throw stageError('schema.primary_key', 'PRIMARY_KEY_NOT_FOUND', 'Users primary key not found');
+    }
   }
-  quoteIdent(idCol);
+  try {
+    quoteIdent(idCol);
+  } catch (err) {
+    throw markStage(err, 'schema.identifier');
+  }
   if (!available.has(idCol)) {
-    throw new Error('Users primary key column missing');
+    throw stageError('schema.identifier', 'PRIMARY_KEY_COLUMN_MISSING', 'Users primary key column missing');
   }
 
   const passwordCol = PASSWORD_CANDIDATES.find((c) => available.has(c));
   if (!passwordCol) {
-    throw new Error('Users password hash column not found');
+    throw stageError('schema.password_column', 'PASSWORD_COLUMN_NOT_FOUND', 'Users password hash column not found');
   }
 
   const selectCols = USER_SELECT_FIELDS.filter((c) => available.has(c));
   for (const required of ['name', 'email', 'role']) {
     if (!available.has(required)) {
-      throw new Error(`Users required column missing: ${required}`);
+      throw stageError('schema.required_columns', 'REQUIRED_COLUMN_MISSING', 'Users required column missing');
     }
   }
 
@@ -197,68 +222,78 @@ router.post(
   ],
   handleValidation,
   async (req, res, next) => {
-    const email = typeof req.body.email === 'string' ? req.body.email.trim().toLowerCase() : req.body.email;
-    const redactedEmail = typeof email === 'string' ? email.replace(/(^.).*(@.*$)/, '$1***$2') : 'invalid';
     try {
       const { password } = req.body;
-      const schema = await userSelectSql();
-      const pwCol = quoteIdent(schema.passwordCol);
-      // Case-insensitive lookup handles legacy/mixed-case stored emails safely.
-      const result = await pool.query(
-        `SELECT ${schema.select}, ${pwCol} AS "password_hash"
-         FROM users
-         WHERE LOWER(email) = LOWER($1)
-         LIMIT 1`,
-        [email]
-      );
+      const email = typeof req.body.email === 'string' ? req.body.email.trim().toLowerCase() : req.body.email;
+      let schema;
+      try {
+        schema = await userSelectSql();
+      } catch (err) {
+        throw markStage(err, 'schema.detect');
+      }
+      let pwCol;
+      try {
+        pwCol = quoteIdent(schema.passwordCol);
+      } catch (err) {
+        throw markStage(err, 'login.query_build');
+      }
+      let result;
+      try {
+        // Case-insensitive lookup handles legacy/mixed-case stored emails safely.
+        result = await pool.query(
+          `SELECT ${schema.select}, ${pwCol} AS "password_hash"
+           FROM users
+           WHERE LOWER(email) = LOWER($1)
+           LIMIT 1`,
+          [email]
+        );
+      } catch (err) {
+        throw markStage(err, 'user.lookup');
+      }
       const user = result.rows[0];
 
-      // Safe server-side diagnostics for ops logs; never log passwords or hashes.
       if (!user) {
-        console.warn(`Login rejected: user_not_found email=${redactedEmail}`);
+        console.warn('stage=login.user_lookup code=none category=user_not_found');
         return res.status(401).json({ error: 'Invalid credentials' });
       }
-      const userIdForLog = rowUserId(user, schema);
       if (user.is_active === false) {
-        console.warn(`Login rejected: inactive user_id=${userIdForLog} role=${user.role}`);
+        console.warn('stage=login.user_active code=none category=inactive_user');
         return res.status(401).json({ error: 'Invalid credentials' });
       }
       if (typeof user.password_hash !== 'string' || user.password_hash.length < 20) {
-        console.warn(`Login rejected: invalid_password_hash user_id=${userIdForLog} role=${user.role}`);
+        console.warn('stage=login.password_hash code=none category=invalid_hash');
         return res.status(401).json({ error: 'Invalid credentials' });
       }
       let ok = false;
       try {
         ok = await bcrypt.compare(password, user.password_hash);
       } catch (err) {
-        console.warn(`Login rejected: password_compare_error user_id=${userIdForLog} role=${user.role} code=${err && err.code ? err.code : 'unknown'}`);
+        console.warn(`stage=login.password_compare code=${safeErrorCode(err)} category=${safeErrorCategory(err)}`);
         return res.status(401).json({ error: 'Invalid credentials' });
       }
       if (!ok) {
-        console.warn(`Login rejected: password_mismatch user_id=${userIdForLog} role=${user.role}`);
+        console.warn('stage=login.password_compare code=none category=password_mismatch');
         return res.status(401).json({ error: 'Invalid credentials' });
       }
       const safe = safeUser(user, schema);
       if (!safe) {
-        console.error('Login failed: user row missing required fields', { user_id: userIdForLog });
+        logStageError('login.user_serialize', stageError('login.user_serialize', 'USER_ROW_INVALID', 'User row missing required fields', 'auth_error'));
         return res.status(500).json({ error: 'Authentication failed' });
       }
       if (!req.session) {
-        console.error('Login failed: session unavailable');
+        logStageError('login.session_available', stageError('login.session_available', 'SESSION_UNAVAILABLE', 'Session unavailable', 'session_error'));
         return res.status(500).json({ error: 'Authentication failed' });
       }
       return req.session.regenerate((regenErr) => {
         if (regenErr) {
-          console.error(`Login failed: session_regenerate code=${regenErr.code || 'unknown'} name=${regenErr.name || 'Error'} message=${regenErr.message || 'unknown'}`);
-          if (regenErr.stack) console.error(regenErr.stack);
+          logStageError('login.session_regenerate', regenErr);
           return res.status(500).json({ error: 'Authentication failed' });
         }
         req.session.user = { id: safe.id, role: safe.role, email: safe.email, name: safe.name };
         ensureCsrfSid(req);
         return req.session.save((saveErr) => {
           if (saveErr) {
-            console.error(`Login failed: session_save code=${saveErr.code || 'unknown'} name=${saveErr.name || 'Error'} message=${saveErr.message || 'unknown'}`);
-            if (saveErr.stack) console.error(saveErr.stack);
+            logStageError('login.session_save', saveErr);
             return res.status(500).json({ error: 'Authentication failed' });
           }
           try {
@@ -266,15 +301,13 @@ router.post(
             const csrfToken = issueCsrfToken(req, res, true);
             return res.json({ user: safe, csrfToken });
           } catch (csrfErr) {
-            console.error(`Login failed: csrf_rotate code=${csrfErr.code || 'unknown'} name=${csrfErr.name || 'Error'} message=${csrfErr.message || 'unknown'}`);
-            if (csrfErr.stack) console.error(csrfErr.stack);
+            logStageError('login.csrf_rotate', csrfErr);
             return res.status(500).json({ error: 'Authentication failed' });
           }
         });
       });
     } catch (err) {
-      console.error(`Login failed: unhandled code=${err && err.code ? err.code : 'unknown'} name=${err && err.name ? err.name : 'Error'} message=${err && err.message ? err.message : 'unknown'} email=${redactedEmail}`);
-      if (err && err.stack) console.error(err.stack);
+      logStageError(err && err.stage ? err.stage : 'login.unhandled', err);
       return res.status(500).json({ error: 'Authentication failed' });
     }
   }

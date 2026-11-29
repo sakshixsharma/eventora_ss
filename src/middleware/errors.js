@@ -1,3 +1,5 @@
+const { logStageError } = require('../utils/safe-diagnostics');
+
 function notFound(req, res, _next) {
   if (req.originalUrl.startsWith('/api')) {
     return res.status(404).json({ error: 'Not found' });
@@ -8,20 +10,13 @@ function notFound(req, res, _next) {
 function errorHandler(err, req, res, _next) {
   const isProd = process.env.NODE_ENV === 'production';
   const status = err.status || err.statusCode || 500;
-  const code = err.code || 'unknown';
-  const name = err.name || 'Error';
-  const reqPath = req.originalUrl || req.path || 'unknown';
-  const method = req.method || 'UNKNOWN';
 
   if (!isProd) {
     console.error(err);
   } else {
-    // Safe production diagnostics: no request bodies, cookies, tokens, secrets, or DB URLs.
-    console.error(`Request error: method=${method} path=${reqPath} status=${status} code=${code} name=${name} message=${err.message || 'unknown'}`);
-    if (status >= 500 && err.stack) {
-      // Stack is logged server-side only for diagnosis; response stays generic.
-      console.error(err.stack);
-    }
+    // Safe production diagnostics: stage/code/category only. No messages,
+    // stacks, request bodies, cookies, tokens, secrets, or DB URLs.
+    logStageError('request.global', err);
   }
 
   let message = err.message || 'Request failed';
