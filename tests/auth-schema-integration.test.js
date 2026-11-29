@@ -7,6 +7,7 @@ const session = require('express-session');
 const cookieParser = require('cookie-parser');
 const request = require('http'); // not used, we'll use fetch
 const { newDb, DataType } = require('pg-mem');
+const { requireAuth, requireRole } = require('../src/middleware/auth');
 
 function logPass(name) { console.log(`PASS ${name}`); }
 function logFail(name) { console.error(`FAIL ${name}`); }
@@ -99,6 +100,8 @@ async function startApp(pool, opts = {}) {
   app.get('/api/csrf-token', csrfTokenRoute);
   app.use(doubleCsrfProtection);
   app.use('/api/auth', authRoutes);
+  app.get('/protected/admin', requireAuth, requireRole('admin'), (_req, res) => res.json({ ok: true }));
+  app.get('/protected/student', requireAuth, requireRole('student'), (_req, res) => res.json({ ok: true }));
   app.use((err, req, res, next) => { // eslint-disable-line
     res.status(err.status || 500).json({ error: err.message || 'error', code: err.code });
   });
@@ -163,6 +166,87 @@ async function run() {
       assert.strictEqual(me.res.status, 200, me.text);
       assert.strictEqual(me.data.user.id, 1, '/me must return canonical mapped id');
       assert.strictEqual(me.data.user.email, 'altpk@eventora.test');
+    } finally {
+      await app.close();
+    }
+  });
+
+  await test('login, /me, and role guards work with InsForge-style users schema', async () => {
+    const adminPassword = 'AdminPass123!';
+    const studentPassword = 'StudentPass123!';
+    const adminHash = await bcrypt.hash(adminPassword, 10);
+    const studentHash = await bcrypt.hash(studentPassword, 10);
+    const { pool } = makePgMemPool(`
+      CREATE TABLE users (
+        user_id SERIAL PRIMARY KEY,
+        full_name VARCHAR(120) NOT NULL,
+        email VARCHAR(255) NOT NULL UNIQUE,
+        password_hash TEXT NOT NULL,
+        role VARCHAR(20) NOT NULL,
+        department VARCHAR(120) NOT NULL,
+        roll_number VARCHAR(50),
+        phone VARCHAR(30),
+        is_active BOOLEAN NOT NULL DEFAULT TRUE,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      );
+      INSERT INTO users (full_name, email, password_hash, role, department, is_active)
+      VALUES ('Admin User', 'admin@eventora.test', '${adminHash}', 'admin', 'Administration', true);
+      INSERT INTO users (full_name, email, password_hash, role, department, is_active)
+      VALUES ('Student One', 'student@eventora.test', '${studentHash}', 'student', 'Computer Science', true);
+    `);
+    const app = await startApp(pool);
+    try {
+      const wrongJar = new Jar();
+      const wrongCsrf = await jsonReq(app.base, wrongJar, 'GET', '/api/csrf-token');
+      assert.strictEqual(wrongCsrf.res.status, 200);
+      const wrong = await jsonReq(app.base, wrongJar, 'POST', '/api/auth/login', {
+        email: 'admin@eventora.test',
+        password: 'DefinitelyWrong123!',
+      }, { 'x-csrf-token': wrongCsrf.data.csrfToken });
+      assert.strictEqual(wrong.res.status, 401, wrong.text);
+      assert.strictEqual(wrong.data.error, 'Invalid credentials');
+
+      const adminJar = new Jar();
+      const adminCsrf = await jsonReq(app.base, adminJar, 'GET', '/api/csrf-token');
+      assert.strictEqual(adminCsrf.res.status, 200);
+      const adminLogin = await jsonReq(app.base, adminJar, 'POST', '/api/auth/login', {
+        email: 'ADMIN@EVENTORA.TEST',
+        password: adminPassword,
+      }, { 'x-csrf-token': adminCsrf.data.csrfToken });
+      assert.strictEqual(adminLogin.res.status, 200, adminLogin.text);
+      assert.strictEqual(adminLogin.data.user.id, 1);
+      assert.strictEqual(adminLogin.data.user.name, 'Admin User');
+      assert.strictEqual(adminLogin.data.user.role, 'admin');
+      assert(typeof adminLogin.data.csrfToken === 'string');
+
+      const adminMe = await jsonReq(app.base, adminJar, 'GET', '/api/auth/me');
+      assert.strictEqual(adminMe.res.status, 200, adminMe.text);
+      assert.strictEqual(adminMe.data.user.role, 'admin');
+      assert.strictEqual(adminMe.data.user.name, 'Admin User');
+      const adminAllowed = await jsonReq(app.base, adminJar, 'GET', '/protected/admin');
+      assert.strictEqual(adminAllowed.res.status, 200, adminAllowed.text);
+      const adminDeniedStudent = await jsonReq(app.base, adminJar, 'GET', '/protected/student');
+      assert.strictEqual(adminDeniedStudent.res.status, 403, adminDeniedStudent.text);
+
+      const studentJar = new Jar();
+      const studentCsrf = await jsonReq(app.base, studentJar, 'GET', '/api/csrf-token');
+      assert.strictEqual(studentCsrf.res.status, 200);
+      const studentLogin = await jsonReq(app.base, studentJar, 'POST', '/api/auth/login', {
+        email: 'student@eventora.test',
+        password: studentPassword,
+      }, { 'x-csrf-token': studentCsrf.data.csrfToken });
+      assert.strictEqual(studentLogin.res.status, 200, studentLogin.text);
+      assert.strictEqual(studentLogin.data.user.id, 2);
+      assert.strictEqual(studentLogin.data.user.name, 'Student One');
+      assert.strictEqual(studentLogin.data.user.role, 'student');
+
+      const studentMe = await jsonReq(app.base, studentJar, 'GET', '/api/auth/me');
+      assert.strictEqual(studentMe.res.status, 200, studentMe.text);
+      const studentAllowed = await jsonReq(app.base, studentJar, 'GET', '/protected/student');
+      assert.strictEqual(studentAllowed.res.status, 200, studentAllowed.text);
+      const studentDeniedAdmin = await jsonReq(app.base, studentJar, 'GET', '/protected/admin');
+      assert.strictEqual(studentDeniedAdmin.res.status, 403, studentDeniedAdmin.text);
     } finally {
       await app.close();
     }

@@ -17,7 +17,8 @@ const {
 
 const router = express.Router();
 
-const USER_SELECT_FIELDS = ['name', 'email', 'role', 'department', 'roll_number', 'phone', 'is_active', 'created_at'];
+const USER_SELECT_FIELDS = ['email', 'role', 'department', 'roll_number', 'phone', 'is_active', 'created_at'];
+const NAME_CANDIDATES = ['name', 'full_name'];
 const PASSWORD_CANDIDATES = ['password_hash', 'password', 'hashed_password', 'password_digest'];
 
 let userSchemaPromise = null;
@@ -92,14 +93,18 @@ async function detectUserSchema() {
     throw stageError('schema.password_column', 'PASSWORD_COLUMN_NOT_FOUND', 'Users password hash column not found');
   }
 
-  const selectCols = USER_SELECT_FIELDS.filter((c) => available.has(c));
-  for (const required of ['name', 'email', 'role']) {
+  const nameCol = NAME_CANDIDATES.find((c) => available.has(c));
+  if (!nameCol) {
+    throw stageError('schema.required_columns', 'NAME_COLUMN_MISSING', 'Users name column missing');
+  }
+  const selectCols = USER_SELECT_FIELDS.filter((c) => available.has(c) && c !== nameCol);
+  for (const required of ['email', 'role']) {
     if (!available.has(required)) {
       throw stageError('schema.required_columns', 'REQUIRED_COLUMN_MISSING', 'Users required column missing');
     }
   }
 
-  return { idCol, passwordCol, selectCols };
+  return { idCol, passwordCol, nameCol, selectCols };
 }
 
 async function getUserSchema() {
@@ -114,7 +119,13 @@ async function getUserSchema() {
 
 async function userSelectSql() {
   const schema = await getUserSchema();
-  const cols = [schema.idCol, ...schema.selectCols].map(quoteIdent);
+  // Normalize alternate name columns (for example full_name) to the canonical
+  // "name" field used by the rest of the auth flow and frontend.
+  const cols = [
+    quoteIdent(schema.idCol),
+    ...schema.selectCols.map(quoteIdent),
+    `${quoteIdent(schema.nameCol)} AS "name"`,
+  ];
   return { ...schema, select: cols.join(', ') };
 }
 
@@ -173,10 +184,8 @@ router.post(
         if (roll.rowCount) return res.status(409).json({ error: 'Roll number already registered' });
       }
       const passwordHash = await bcrypt.hash(password, 12);
-      const pwCol = quoteIdent(schema.passwordCol);
-      const insertCols = ['name', 'email', schema.passwordCol, 'role', 'department', 'roll_number', 'phone'].filter((c) => schema.selectCols.includes(c) || ['name', 'email', 'role', 'department', 'roll_number', 'phone'].includes(c));
-      // Build insert safely using known columns; only include columns that exist.
-      const cols = ['name', 'email', schema.passwordCol, 'role'];
+      // Build insert safely using the detected name column and schema.
+      const cols = [schema.nameCol, 'email', schema.passwordCol, 'role'];
       const vals = [name, email, passwordHash, 'student'];
       if (schema.selectCols.includes('department') || true) { cols.push('department'); vals.push(department || null); }
       if (schema.selectCols.includes('roll_number') || true) { cols.push('roll_number'); vals.push(roll_number || null); }
