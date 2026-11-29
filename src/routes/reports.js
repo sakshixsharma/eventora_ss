@@ -1,11 +1,164 @@
 ﻿const express = require('express');
 const { pool } = require('../config/db');
 const { requireAuth, requireRole } = require('../middleware/auth');
+const { markStage, stageError } = require('../utils/safe-diagnostics');
 
 const router = express.Router();
+const reportSchemaCache = new WeakMap();
 
-function scope(user) {
-  return user.role === 'organizer' ? { sql: ' WHERE e.organizer_id = $1', params: [user.id] } : { sql: '', params: [] };
+function quoteIdent(name) {
+  if (!/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(name)) {
+    throw stageError('reports.identifier', 'UNSAFE_IDENTIFIER', 'Unsafe SQL identifier rejected');
+  }
+  return `"${name}"`;
+}
+
+function qual(alias, name) {
+  return `${alias}.${quoteIdent(name)}`;
+}
+
+async function detectReportSchema() {
+  let colsResult;
+  try {
+    colsResult = await pool.query(
+      `SELECT table_name, column_name
+       FROM information_schema.columns
+       WHERE table_schema = 'public'
+         AND table_name IN ('users', 'events', 'registrations', 'attendance', 'categories', 'organizer_events')`
+    );
+  } catch (err) {
+    throw markStage(err, 'reports.schema.columns');
+  }
+
+  const available = new Map();
+  for (const row of colsResult.rows) {
+    if (!row.table_name || !row.column_name) continue;
+    if (!available.has(row.table_name)) available.set(row.table_name, new Set());
+    available.get(row.table_name).add(row.column_name);
+  }
+
+  const has = (table, column) => Boolean(available.get(table) && available.get(table).has(column));
+  const first = (table, candidates) => candidates.find((candidate) => has(table, candidate));
+  const requireColumn = (table, candidates, code, message) => {
+    const found = first(table, candidates);
+    if (!found) throw stageError('reports.schema.required_columns', code, message);
+    quoteIdent(found);
+    return found;
+  };
+
+  const eventIdCol = requireColumn('events', ['id', 'event_id'], 'EVENT_ID_COLUMN_MISSING', 'Events id column missing');
+  requireColumn('events', ['title'], 'EVENT_TITLE_COLUMN_MISSING', 'Events title column missing');
+  requireColumn('events', ['capacity'], 'EVENT_CAPACITY_COLUMN_MISSING', 'Events capacity column missing');
+
+  const eventStatusCol = requireColumn('events', ['status'], 'EVENT_STATUS_COLUMN_MISSING', 'Events status column missing');
+  const statusExpr = `${qual('e', eventStatusCol)}::text`;
+
+  let categoryExpr;
+  let categoryJoinSql = '';
+  if (has('events', 'category')) {
+    categoryExpr = qual('e', 'category');
+  } else if (has('events', 'category_id') && has('categories', 'category_name')) {
+    categoryJoinSql = `LEFT JOIN "categories" c ON ${qual('c', 'category_id')} = ${qual('e', 'category_id')}`;
+    categoryExpr = qual('c', 'category_name');
+  } else {
+    throw stageError('reports.schema.category', 'CATEGORY_COLUMN_MISSING', 'Events category column missing');
+  }
+
+  let startsExpr;
+  let endsExpr;
+  let eventOrderSql;
+  if (has('events', 'starts_at') && has('events', 'ends_at')) {
+    startsExpr = qual('e', 'starts_at');
+    endsExpr = qual('e', 'ends_at');
+    eventOrderSql = `${startsExpr} DESC`;
+  } else if (has('events', 'event_date') && has('events', 'start_time') && has('events', 'end_time')) {
+    // Preserve canonical timestamp semantics by combining the separately
+    // stored date and time columns into real timestamp expressions.
+    const eventDateExpr = qual('e', 'event_date');
+    startsExpr = `(${eventDateExpr} + ${qual('e', 'start_time')})`;
+    endsExpr = `(${eventDateExpr} + ${qual('e', 'end_time')})`;
+    eventOrderSql = `${startsExpr} DESC`;
+  } else {
+    throw stageError('reports.schema.event_times', 'EVENT_TIME_COLUMNS_MISSING', 'Events time columns missing');
+  }
+
+  let organizerScopeSql;
+  if (has('events', 'organizer_id')) {
+    organizerScopeSql = `${qual('e', 'organizer_id')} = $1`;
+  } else if (has('organizer_events', 'organizer_id') && has('organizer_events', 'event_id')) {
+    organizerScopeSql = `${qual('e', eventIdCol)} IN (
+      SELECT ${qual('oe', 'event_id')}
+      FROM "organizer_events" oe
+      WHERE ${qual('oe', 'organizer_id')} = $1
+    )`;
+  } else {
+    throw stageError('reports.schema.organizer_scope', 'ORGANIZER_SCOPE_MISSING', 'Organizer scope columns missing');
+  }
+
+  const regEventCol = requireColumn('registrations', ['event_id'], 'REGISTRATION_EVENT_COLUMN_MISSING', 'Registrations event column missing');
+  const regStatusCol = requireColumn('registrations', ['status', 'registration_status'], 'REGISTRATION_STATUS_COLUMN_MISSING', 'Registrations status column missing');
+  const registeredAtCol = requireColumn('registrations', ['registered_at'], 'REGISTERED_AT_COLUMN_MISSING', 'Registrations registered_at column missing');
+  const registrationIdCol = requireColumn('registrations', ['registration_id', 'id'], 'REGISTRATION_ID_COLUMN_MISSING', 'Registrations id column missing');
+
+  // Compare as lowercased text so enum-backed columns never reject canonical
+  // lowercase literals such as 'registered'.
+  const activeRegistrationSql = `LOWER(${qual('r', regStatusCol)}::text) IN ('registered','attended')`;
+
+  let attendanceJoinSql;
+  let presentSubquerySql;
+  const attendanceEventCol = first('attendance', ['event_id']);
+  const attendanceRegistrationCol = first('attendance', ['registration_id']);
+  if (attendanceEventCol) {
+    quoteIdent(attendanceEventCol);
+    attendanceJoinSql = `JOIN "events" e ON ${qual('e', eventIdCol)} = ${qual('a', attendanceEventCol)}`;
+    presentSubquerySql = `SELECT ${qual('a', attendanceEventCol)} AS event_id, COUNT(*)::int AS present
+                          FROM "attendance" a
+                          GROUP BY ${qual('a', attendanceEventCol)}`;
+  } else if (attendanceRegistrationCol) {
+    quoteIdent(attendanceRegistrationCol);
+    attendanceJoinSql = `JOIN "registrations" r ON ${qual('r', registrationIdCol)} = ${qual('a', attendanceRegistrationCol)}
+                         JOIN "events" e ON ${qual('e', eventIdCol)} = ${qual('r', regEventCol)}`;
+    presentSubquerySql = `SELECT ${qual('r', regEventCol)} AS event_id, COUNT(*)::int AS present
+                          FROM "attendance" a
+                          JOIN "registrations" r ON ${qual('r', registrationIdCol)} = ${qual('a', attendanceRegistrationCol)}
+                          GROUP BY ${qual('r', regEventCol)}`;
+  } else {
+    throw stageError('reports.schema.attendance', 'ATTENDANCE_LINK_MISSING', 'Attendance event link missing');
+  }
+
+  const userRoleCol = requireColumn('users', ['role'], 'USER_ROLE_COLUMN_MISSING', 'Users role column missing');
+
+  return {
+    eventIdCol,
+    statusExpr,
+    categoryExpr,
+    categoryJoinSql,
+    startsExpr,
+    endsExpr,
+    eventOrderSql,
+    organizerScopeSql,
+    regEventCol,
+    registeredAtCol,
+    activeRegistrationSql,
+    attendanceJoinSql,
+    presentSubquerySql,
+    userRoleCol,
+  };
+}
+
+async function getReportSchema() {
+  if (reportSchemaCache.has(pool)) return reportSchemaCache.get(pool);
+  const schemaPromise = detectReportSchema().catch((err) => {
+    reportSchemaCache.delete(pool);
+    throw err;
+  });
+  reportSchemaCache.set(pool, schemaPromise);
+  return schemaPromise;
+}
+
+function scope(user, schema) {
+  if (user.role !== 'organizer') return { sql: '', params: [] };
+  return { sql: ` WHERE ${schema.organizerScopeSql}`, params: [user.id] };
 }
 
 function csvCell(value) {
@@ -42,38 +195,52 @@ async function eventReport(eventId) {
 router.get('/summary', requireAuth, requireRole('admin', 'organizer'), async (req, res, next) => {
   try {
     const user = req.session.user;
-    const s = scope(user);
+    const schema = await getReportSchema();
+    const s = scope(user, schema);
     const where = s.sql;
 
-    const eventTotals = await pool.query(`SELECT COUNT(*)::int AS count FROM events e${where}`, s.params);
+    const eventTotals = await pool.query(`SELECT COUNT(*)::int AS count FROM "events" e${where}`, s.params);
     const regTotals = await pool.query(
-      `SELECT COUNT(*)::int AS count FROM registrations r JOIN events e ON e.id=r.event_id
-       WHERE r.status IN ('registered','attended')${where ? ' AND e.organizer_id = $1' : ''}`,
+      `SELECT COUNT(*)::int AS count
+       FROM "registrations" r
+       JOIN "events" e ON ${qual('e', schema.eventIdCol)} = ${qual('r', schema.regEventCol)}
+       WHERE ${schema.activeRegistrationSql}${where ? ` AND ${schema.organizerScopeSql}` : ''}`,
       s.params
     );
     const attTotals = await pool.query(
-      `SELECT COUNT(*)::int AS count FROM attendance a JOIN events e ON e.id=a.event_id
-       ${where ? 'WHERE e.organizer_id = $1' : ''}`,
+      `SELECT COUNT(*)::int AS count
+       FROM "attendance" a
+       ${schema.attendanceJoinSql}
+       ${where ? `WHERE ${schema.organizerScopeSql}` : ''}`,
       s.params
     );
-    const studentTotals = await pool.query(`SELECT COUNT(*)::int AS count FROM users WHERE role='student'`);
+    const studentTotals = await pool.query(
+      `SELECT COUNT(*)::int AS count
+       FROM "users" u
+       WHERE LOWER(${qual('u', schema.userRoleCol)}::text) = 'student'`,
+      []
+    );
+
+    const registrationCountSubquery = `SELECT ${qual('r', schema.regEventCol)} AS event_id, COUNT(*)::int AS registered
+                                       FROM "registrations" r
+                                       WHERE ${schema.activeRegistrationSql}
+                                       GROUP BY ${qual('r', schema.regEventCol)}`;
 
     const registrationsPerEvent = await pool.query(
-      `SELECT e.id, e.title, e.category, e.starts_at, e.ends_at, e.capacity, e.status,
+      `SELECT ${qual('e', schema.eventIdCol)} AS id, ${qual('e', 'title')},
+              ${schema.categoryExpr} AS "category",
+              ${schema.startsExpr} AS "starts_at",
+              ${schema.endsExpr} AS "ends_at",
+              ${qual('e', 'capacity')},
+              ${schema.statusExpr} AS "status",
               COALESCE(rc.registered, 0)::int AS registered,
               COALESCE(ac.present, 0)::int AS present
-       FROM events e
-       LEFT JOIN (
-         SELECT event_id, COUNT(*)::int AS registered
-         FROM registrations WHERE status IN ('registered','attended')
-         GROUP BY event_id
-       ) rc ON rc.event_id = e.id
-       LEFT JOIN (
-         SELECT event_id, COUNT(*)::int AS present
-         FROM attendance GROUP BY event_id
-       ) ac ON ac.event_id = e.id
+       FROM "events" e
+       ${schema.categoryJoinSql}
+       LEFT JOIN (${registrationCountSubquery}) rc ON rc.event_id = ${qual('e', schema.eventIdCol)}
+       LEFT JOIN (${schema.presentSubquerySql}) ac ON ac.event_id = ${qual('e', schema.eventIdCol)}
        ${where}
-       ORDER BY e.starts_at DESC`,
+       ORDER BY ${schema.eventOrderSql}`,
       s.params
     ).then((r) => r.rows.map((row) => ({
       ...row,
@@ -82,27 +249,28 @@ router.get('/summary', requireAuth, requireRole('admin', 'organizer'), async (re
     })));
 
     const eventsPerCategory = await pool.query(
-      `SELECT e.category, COUNT(*)::int AS events,
+      `SELECT ${schema.categoryExpr} AS "category",
+              COUNT(*)::int AS events,
               COALESCE(SUM(rc.registered), 0)::int AS registrations
-       FROM events e
-       LEFT JOIN (
-         SELECT event_id, COUNT(*)::int AS registered
-         FROM registrations WHERE status IN ('registered','attended')
-         GROUP BY event_id
-       ) rc ON rc.event_id = e.id
+       FROM "events" e
+       ${schema.categoryJoinSql}
+       LEFT JOIN (${registrationCountSubquery}) rc ON rc.event_id = ${qual('e', schema.eventIdCol)}
        ${where}
-       GROUP BY e.category ORDER BY events DESC`,
+       GROUP BY ${schema.categoryExpr} ORDER BY events DESC`,
       s.params
     );
 
     const trendRows = await pool.query(
-      `SELECT r.registered_at FROM registrations r JOIN events e ON e.id=r.event_id
-       ${where ? 'WHERE e.organizer_id = $1 AND ' : 'WHERE '} r.registered_at >= NOW() - INTERVAL '14 days'`,
+      `SELECT ${qual('r', schema.registeredAtCol)}
+       FROM "registrations" r
+       JOIN "events" e ON ${qual('e', schema.eventIdCol)} = ${qual('r', schema.regEventCol)}
+       ${where ? `WHERE ${schema.organizerScopeSql} AND ` : 'WHERE '} ${qual('r', schema.registeredAtCol)} >= NOW() - INTERVAL '14 days'`,
       s.params
     );
     const trendMap = {};
     for (const row of trendRows.rows) {
-      const day = new Date(row.registered_at).toISOString().slice(0, 10);
+      const registeredAt = row[schema.registeredAtCol];
+      const day = new Date(registeredAt).toISOString().slice(0, 10);
       trendMap[day] = (trendMap[day] || 0) + 1;
     }
     const registrationTrend = Object.keys(trendMap).sort().map((day) => ({ day, count: trendMap[day] }));
