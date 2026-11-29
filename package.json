@@ -14,7 +14,7 @@
     "db:seed": "node db/seed.js",
     "db:check": "node scripts/db-check.js",
     "test": "npm run test:unit && node tests/e2e-smoke.js",
-    "test:unit": "node tests/db-config.test.js && node tests/auth-schema-integration.test.js && node tests/report-schema-integration.test.js && node tests/security-config.test.js && node tests/login-diagnostics.test.js",
+    "test:unit": "node tests/db-config.test.js && node tests/auth-schema-integration.test.js && node tests/report-schema-integration.test.js && node tests/events-schema-integration.test.js && node tests/security-config.test.js && node tests/login-diagnostics.test.js",
     "test:e2e": "node tests/e2e-smoke.js",
     "test:race": "node tests/race-last-seat.js"
   },
