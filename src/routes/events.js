@@ -233,25 +233,59 @@ router.get(
 
 router.get('/:id', async (req, res, next) => {
   try {
-    const id = Number(req.params.id);
-    if (!Number.isInteger(id)) return res.status(400).json({ error: 'Invalid event id' });
+    const identifier = String(req.params.id || '').trim();
+    if (!identifier) return res.status(400).json({ error: 'Invalid event id' });
+
+    if (/^\d+\.\d+$/.test(identifier)) {
+      return res.status(400).json({ error: 'Invalid event id' });
+    }
+    const isNumericIdentifier = /^\d+$/.test(identifier);
+    const numericId = isNumericIdentifier ? Number(identifier) : null;
+    if (isNumericIdentifier && !Number.isSafeInteger(numericId)) {
+      return res.status(400).json({ error: 'Invalid event id' });
+    }
+
+    const schema = await getEventListSchema();
+    const lookupSql = isNumericIdentifier
+      ? `${qual('e', schema.eventIdCol)} = $1`
+      : `LOWER(${qual('e', 'title')}) = LOWER($1)`;
+    const lookupValue = isNumericIdentifier ? numericId : identifier;
+
     const result = await pool.query(
-      `SELECT e.*, u.name AS organizer_name, COALESCE(rc.registered_count, 0)::int AS registered_count
-       FROM events e
-       LEFT JOIN users u ON u.id = e.organizer_id
+      `SELECT ${qual('e', schema.eventIdCol)} AS "id",
+              ${qual('e', 'title')} AS "title",
+              ${qual('e', 'description')} AS "description",
+              ${qual('e', 'venue')} AS "venue",
+              ${schema.categoryExpr} AS "category",
+              ${schema.startsExpr} AS "starts_at",
+              ${schema.endsExpr} AS "ends_at",
+              ${qual('e', 'registration_deadline')} AS "registration_deadline",
+              ${qual('e', 'capacity')} AS "capacity",
+              ${schema.organizerIdExpr} AS "organizer_id",
+              ${schema.statusExpr} AS "status",
+              ${schema.imageExpr} AS "image_path",
+              ${qual('e', 'created_at')} AS "created_at",
+              ${schema.organizerNameExpr} AS "organizer_name",
+              COALESCE(rc.registered_count, 0)::int AS "registered_count"
+       FROM "events" e
+       ${schema.categoryJoinSql}
+       ${schema.organizerJoinSql}
        LEFT JOIN (
-         SELECT event_id, COUNT(*)::int AS registered_count
-         FROM registrations
-         WHERE status IN ('registered','attended')
-         GROUP BY event_id
-       ) rc ON rc.event_id = e.id
-       WHERE e.id = $1`,
-      [id]
+         SELECT ${qual('r', schema.regEventCol)} AS "event_id", COUNT(*)::int AS registered_count
+         FROM "registrations" r
+         WHERE ${schema.activeRegistrationSql}
+         GROUP BY ${qual('r', schema.regEventCol)}
+       ) rc ON rc."event_id" = ${qual('e', schema.eventIdCol)}
+       WHERE ${lookupSql}
+       ORDER BY ${schema.startsExpr} ASC
+       LIMIT 1`,
+      [lookupValue]
     );
     if (!result.rowCount) return res.status(404).json({ error: 'Event not found' });
     const event = result.rows[0];
     const user = req.session.user;
-    if (event.status !== 'published' && !(user && (user.role === 'admin' || (user.role === 'organizer' && Number(user.id) === Number(event.organizer_id))))) {
+    const isPublished = String(event.status || '').toLowerCase() === 'published';
+    if (!isPublished && !(user && (user.role === 'admin' || (user.role === 'organizer' && Number(event.organizer_id) === Number(user.id))))) {
       return res.status(404).json({ error: 'Event not found' });
     }
     res.json({ event: { ...event, seats_left: Math.max(0, event.capacity - event.registered_count) } });

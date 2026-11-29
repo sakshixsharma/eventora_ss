@@ -219,9 +219,9 @@ const CANONICAL_SCHEMA = `
   INSERT INTO events (id, title, description, venue, category, starts_at, ends_at, registration_deadline, capacity, organizer_id, status, image_path)
     VALUES (1, 'Alpha Seminar', 'alpha conference', 'Hall A', 'Tech', TIMESTAMPTZ '2026-01-02 09:30:00+00', TIMESTAMPTZ '2026-01-02 17:45:00+00', TIMESTAMPTZ '2025-12-31 00:00:00+00', 10, 2, 'published', '/uploads/alpha.png');
   INSERT INTO events (id, title, description, venue, category, starts_at, ends_at, registration_deadline, capacity, organizer_id, status, image_path)
-    VALUES (2, 'Beta Workshop', 'beta workshop', 'Hall B', 'General', TIMESTAMPTZ '2099-06-01 10:00:00+00', TIMESTAMPTZ '2099-06-01 12:00:00+00', TIMESTAMPTZ '2099-05-31 00:00:00+00', 5, 1, 'published', NULL);
+    VALUES (2, 'Beta & Workshop?', 'beta workshop', 'Hall B', 'General', TIMESTAMPTZ '2099-06-01 10:00:00+00', TIMESTAMPTZ '2099-06-01 12:00:00+00', TIMESTAMPTZ '2099-05-31 00:00:00+00', 5, 1, 'published', NULL);
   INSERT INTO events (id, title, description, venue, category, starts_at, ends_at, registration_deadline, capacity, organizer_id, status, image_path)
-    VALUES (3, 'Gamma Draft', 'gamma draft', 'Hall C', 'Tech', TIMESTAMPTZ '2099-07-01 08:00:00+00', TIMESTAMPTZ '2099-07-01 09:00:00+00', TIMESTAMPTZ '2099-06-30 00:00:00+00', 20, 2, 'draft', NULL);
+    VALUES (3, 'Cloud Computing Bootcamp', 'gamma draft', 'Hall C', 'Tech', TIMESTAMPTZ '2099-07-01 08:00:00+00', TIMESTAMPTZ '2099-07-01 09:00:00+00', TIMESTAMPTZ '2099-06-30 00:00:00+00', 20, 2, 'draft', NULL);
   INSERT INTO registrations (id, event_id, user_id, status)
     VALUES (1, 1, 3, 'registered');
   INSERT INTO registrations (id, event_id, user_id, status)
@@ -288,9 +288,9 @@ const INSFORGE_SCHEMA = `
   INSERT INTO events (event_id, title, description, category_id, poster, event_date, start_time, end_time, venue, capacity, registration_deadline, status, created_by)
     VALUES (10, 'Alpha Seminar', 'alpha conference', 1, '/uploads/alpha.png', '2026-01-02', '09:30:00', '17:45:00', 'Hall A', 10, TIMESTAMPTZ '2025-12-31 00:00:00+00', 'Published', 1);
   INSERT INTO events (event_id, title, description, category_id, poster, event_date, start_time, end_time, venue, capacity, registration_deadline, status, created_by)
-    VALUES (20, 'Beta Workshop', 'beta workshop', 2, NULL, '2099-06-01', '10:00:00', '12:00:00', 'Hall B', 5, TIMESTAMPTZ '2099-05-31 00:00:00+00', 'Published', 1);
+    VALUES (20, 'Beta & Workshop?', 'beta workshop', 2, NULL, '2099-06-01', '10:00:00', '12:00:00', 'Hall B', 5, TIMESTAMPTZ '2099-05-31 00:00:00+00', 'Published', 1);
   INSERT INTO events (event_id, title, description, category_id, poster, event_date, start_time, end_time, venue, capacity, registration_deadline, status, created_by)
-    VALUES (30, 'Gamma Draft', 'gamma draft', 1, NULL, '2099-07-01', '08:00:00', '09:00:00', 'Hall C', 20, TIMESTAMPTZ '2099-06-30 00:00:00+00', 'Draft', 1);
+    VALUES (30, 'Cloud Computing Bootcamp', 'gamma draft', 1, NULL, '2099-07-01', '08:00:00', '09:00:00', 'Hall C', 20, TIMESTAMPTZ '2099-06-30 00:00:00+00', 'Draft', 1);
   INSERT INTO organizer_events (id, organizer_id, event_id) VALUES (1, 2, 10);
   INSERT INTO organizer_events (id, organizer_id, event_id) VALUES (2, 2, 30);
   INSERT INTO registrations (registration_id, user_id, event_id, registration_code, registration_status)
@@ -467,6 +467,122 @@ async function run() {
       assert.strictEqual(paged.data.total, 3);
       assert.strictEqual(paged.data.events.length, 1);
       assert.strictEqual(String(paged.data.events[0].id), '20');
+    } finally {
+      await app.close();
+    }
+  });
+
+  await test('canonical event detail accepts numeric ids and encoded titles with safe authorization', async () => {
+    const { pool } = makePgMemPool(CANONICAL_SCHEMA);
+    const app = await startApp(pool);
+    try {
+      const anon = new Jar();
+      const specialTitle = 'Beta & Workshop?';
+      const specialRes = await jsonReq(app.base, anon, 'GET', `/api/events/${encodeURIComponent(specialTitle)}`);
+      assert.strictEqual(specialRes.res.status, 200, specialRes.text);
+      assert.deepStrictEqual(Object.keys(specialRes.data).sort(), ['event']);
+      assertEventShape(specialRes.data.event, 'canonical special-character title detail');
+      assert.strictEqual(specialRes.data.event.id, 2);
+      assert.strictEqual(specialRes.data.event.title, specialTitle);
+      assert.strictEqual(specialRes.data.event.status, 'published');
+      assert.strictEqual(specialRes.data.event.registered_count, 1, 'Attended must be counted');
+      assert.strictEqual(specialRes.data.event.seats_left, 4);
+
+      const numericRes = await jsonReq(app.base, anon, 'GET', '/api/events/1');
+      assert.strictEqual(numericRes.res.status, 200, numericRes.text);
+      assert.strictEqual(numericRes.data.event.id, 1);
+      assert.strictEqual(numericRes.data.event.registered_count, 1, 'Cancelled must be excluded');
+      assert.strictEqual(numericRes.data.event.seats_left, 9);
+
+      const admin = await sessionFor(app.base, 'admin');
+      const cloudPath = `/api/events/${encodeURIComponent('Cloud Computing Bootcamp')}`;
+      const adminDraftRes = await jsonReq(app.base, admin, 'GET', cloudPath);
+      assert.strictEqual(adminDraftRes.res.status, 200, adminDraftRes.text);
+      assertEventShape(adminDraftRes.data.event, 'canonical Cloud Computing Bootcamp detail');
+      assert.strictEqual(adminDraftRes.data.event.id, 3);
+      assert.strictEqual(adminDraftRes.data.event.title, 'Cloud Computing Bootcamp');
+      assert.strictEqual(adminDraftRes.data.event.status, 'draft');
+      assert.strictEqual(adminDraftRes.data.event.organizer_name, 'Organizer User');
+
+      const caseInsensitiveRes = await jsonReq(app.base, admin, 'GET', `/api/events/${encodeURIComponent('cloud computing bootcamp')}`);
+      assert.strictEqual(caseInsensitiveRes.res.status, 200, caseInsensitiveRes.text);
+      assert.strictEqual(caseInsensitiveRes.data.event.id, 3);
+
+      const organizer = await sessionFor(app.base, 'organizer');
+      const organizerRes = await jsonReq(app.base, organizer, 'GET', cloudPath);
+      assert.strictEqual(organizerRes.res.status, 200, organizerRes.text);
+      assert.strictEqual(organizerRes.data.event.id, 3);
+
+      const student = await sessionFor(app.base, 'student');
+      const studentRes = await jsonReq(app.base, student, 'GET', cloudPath);
+      assert.strictEqual(studentRes.res.status, 404, studentRes.text);
+      const anonDraftRes = await jsonReq(app.base, new Jar(), 'GET', cloudPath);
+      assert.strictEqual(anonDraftRes.res.status, 404, anonDraftRes.text);
+
+      const unknownRes = await jsonReq(app.base, anon, 'GET', `/api/events/${encodeURIComponent('No Such Event')}`);
+      assert.strictEqual(unknownRes.res.status, 404, unknownRes.text);
+      const invalidRes = await jsonReq(app.base, anon, 'GET', '/api/events/1.5');
+      assert.strictEqual(invalidRes.res.status, 400, invalidRes.text);
+      assert.strictEqual(invalidRes.data.error, 'Invalid event id');
+    } finally {
+      await app.close();
+    }
+  });
+
+  await test('InsForge event detail accepts the Cloud Computing title and encoded special characters', async () => {
+    const { pool } = makePgMemPool(INSFORGE_SCHEMA);
+    const app = await startApp(pool);
+    try {
+      const anon = new Jar();
+      const specialTitle = 'Beta & Workshop?';
+      const specialRes = await jsonReq(app.base, anon, 'GET', `/api/events/${encodeURIComponent(specialTitle)}`);
+      assert.strictEqual(specialRes.res.status, 200, specialRes.text);
+      assert.deepStrictEqual(Object.keys(specialRes.data).sort(), ['event']);
+      assertEventShape(specialRes.data.event, 'InsForge special-character title detail');
+      assert.strictEqual(String(specialRes.data.event.id), '20');
+      assert.strictEqual(specialRes.data.event.title, specialTitle);
+      assert.strictEqual(specialRes.data.event.category, 'General');
+      assert.strictEqual(specialRes.data.event.status, 'Published');
+      assert.strictEqual(specialRes.data.event.registered_count, 1);
+      assert.strictEqual(specialRes.data.event.seats_left, 4);
+      assertUtcDateTime(specialRes.data.event.starts_at, '2099-06-01T10:00:00.000Z', 'InsForge detail starts_at');
+
+      const numericRes = await jsonReq(app.base, anon, 'GET', '/api/events/10');
+      assert.strictEqual(numericRes.res.status, 200, numericRes.text);
+      assert.strictEqual(String(numericRes.data.event.id), '10');
+      assert.strictEqual(numericRes.data.event.category, 'Tech');
+      assert.strictEqual(numericRes.data.event.organizer_name, 'Organizer User');
+      assert.strictEqual(numericRes.data.event.registered_count, 1, 'Cancelled must be excluded');
+      assert.strictEqual(numericRes.data.event.seats_left, 9);
+
+      const admin = await sessionFor(app.base, 'admin');
+      const cloudPath = `/api/events/${encodeURIComponent('Cloud Computing Bootcamp')}`;
+      const adminDraftRes = await jsonReq(app.base, admin, 'GET', cloudPath);
+      assert.strictEqual(adminDraftRes.res.status, 200, adminDraftRes.text);
+      assertEventShape(adminDraftRes.data.event, 'InsForge Cloud Computing Bootcamp detail');
+      assert.strictEqual(String(adminDraftRes.data.event.id), '30');
+      assert.strictEqual(adminDraftRes.data.event.title, 'Cloud Computing Bootcamp');
+      assert.strictEqual(adminDraftRes.data.event.status, 'Draft');
+      assert.strictEqual(String(adminDraftRes.data.event.organizer_id), '2');
+      assert.strictEqual(adminDraftRes.data.event.organizer_name, 'Organizer User');
+      assert.strictEqual(adminDraftRes.data.event.image_path, null);
+
+      const organizer = await sessionFor(app.base, 'organizer');
+      const organizerRes = await jsonReq(app.base, organizer, 'GET', cloudPath);
+      assert.strictEqual(organizerRes.res.status, 200, organizerRes.text);
+      assert.strictEqual(String(organizerRes.data.event.id), '30');
+
+      const student = await sessionFor(app.base, 'student');
+      const studentRes = await jsonReq(app.base, student, 'GET', cloudPath);
+      assert.strictEqual(studentRes.res.status, 404, studentRes.text);
+      const anonDraftRes = await jsonReq(app.base, new Jar(), 'GET', cloudPath);
+      assert.strictEqual(anonDraftRes.res.status, 404, anonDraftRes.text);
+
+      const unknownRes = await jsonReq(app.base, anon, 'GET', `/api/events/${encodeURIComponent('No Such Event')}`);
+      assert.strictEqual(unknownRes.res.status, 404, unknownRes.text);
+      const invalidRes = await jsonReq(app.base, anon, 'GET', '/api/events/1.5');
+      assert.strictEqual(invalidRes.res.status, 400, invalidRes.text);
+      assert.strictEqual(invalidRes.data.error, 'Invalid event id');
     } finally {
       await app.close();
     }
